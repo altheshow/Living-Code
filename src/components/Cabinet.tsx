@@ -36,6 +36,14 @@ export default function Cabinet() {
   const [authMode, setAuthMode] = useState<"in" | "up">("in");
   const [authMsg, setAuthMsg] = useState("");
 
+  // Password recovery: `recovery` turns true when the owner arrives
+  // through a reset email link, and stays true until they set a new
+  // password. `passwordMsg` confirms the change in the signed-in bar.
+  const [recovery, setRecovery] = useState(false);
+  const [newPassword, setNewPassword] = useState("");
+  const [recoveryMsg, setRecoveryMsg] = useState("");
+  const [passwordMsg, setPasswordMsg] = useState("");
+
   // --- seek ----------------------------------------------------------------
   const [query, setQuery] = useState("");
   const [jumpedId, setJumpedId] = useState<string | null>(null);
@@ -99,7 +107,8 @@ export default function Cabinet() {
       setUser(u);
       if (u) void load(u);
     });
-    const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
+    const { data: sub } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === "PASSWORD_RECOVERY") setRecovery(true);
       const u = session?.user ?? null;
       setUser(u);
       if (u) {
@@ -145,6 +154,46 @@ export default function Cabinet() {
       }
     } catch (e) {
       setAuthMsg(e instanceof Error ? e.message : "Something went wrong.");
+    }
+  }
+
+  // Forgot password: email the owner a recovery link that lands back
+  // here; the PASSWORD_RECOVERY event above then swaps the auth card
+  // to the set-a-new-password panel.
+  async function handleForgotPassword() {
+    if (!supabase) return;
+    const email = authEmail.trim();
+    if (!email) {
+      setAuthMsg("Type your email above first, then tap “Forgot password?”.");
+      return;
+    }
+    setAuthMsg("");
+    try {
+      const { error } = await supabase.auth.resetPasswordForEmail(email, {
+        redirectTo: `${window.location.origin}/`,
+      });
+      if (error) throw error;
+      setAuthMsg(
+        "Reset email sent — check your inbox and tap the link. It brings you back here to set a new password.",
+      );
+    } catch (e) {
+      setAuthMsg(e instanceof Error ? e.message : "Could not send the reset email.");
+    }
+  }
+
+  async function handleSetNewPassword() {
+    if (!supabase) return;
+    setRecoveryMsg("");
+    try {
+      const { error } = await supabase.auth.updateUser({ password: newPassword });
+      if (error) throw error;
+      setNewPassword("");
+      setRecovery(false);
+      setPasswordMsg(
+        "Password updated ✓ — this is the password that signs you in now. Save it when your browser offers.",
+      );
+    } catch (e) {
+      setRecoveryMsg(e instanceof Error ? e.message : "Could not set the new password.");
     }
   }
 
@@ -373,7 +422,43 @@ export default function Cabinet() {
           the founder template running on demo data. */}
       {isSupabaseConfigured && (
         <div className="mb-6 rounded-xl border border-zinc-800 bg-zinc-900 p-4">
-          {user ? (
+          {recovery ? (
+            <div>
+              <p className="text-sm font-medium text-zinc-200">Set a new password</p>
+              <p className="mt-1 text-xs text-zinc-400">
+                You came in through your reset link
+                {user?.email ? (
+                  <>
+                    {" "}
+                    for <span className="text-amber-200">{user.email}</span>
+                  </>
+                ) : (
+                  ""
+                )}
+                . Choose the new password for your cabinet account.
+              </p>
+              <div className="mt-2 grid gap-2 sm:grid-cols-[1fr_auto]">
+                <input
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  type="password"
+                  placeholder="New password"
+                  autoComplete="new-password"
+                  onKeyDown={(e) => e.key === "Enter" && handleSetNewPassword()}
+                  className="rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-amber-300/60 focus:outline-none"
+                />
+                <button
+                  onClick={handleSetNewPassword}
+                  className="rounded-lg bg-amber-400 px-4 py-2 text-sm font-semibold text-zinc-950 hover:bg-amber-300"
+                >
+                  Set new password
+                </button>
+              </div>
+              {recoveryMsg && (
+                <p className="mt-2 text-xs text-amber-100/90">{recoveryMsg}</p>
+              )}
+            </div>
+          ) : user ? (
             <div className="flex flex-wrap items-center justify-between gap-3">
               <p className="text-sm text-zinc-300">
                 Signed in as <span className="text-amber-200">{user.email}</span>
@@ -392,6 +477,9 @@ export default function Cabinet() {
               >
                 Sign out
               </button>
+              {passwordMsg && (
+                <p className="basis-full text-xs text-emerald-300">{passwordMsg}</p>
+              )}
             </div>
           ) : (
             <div>
@@ -424,17 +512,27 @@ export default function Cabinet() {
                 </button>
               </div>
               <div className="mt-2 flex items-center justify-between text-xs">
-                <button
-                  onClick={() => {
-                    setAuthMode(authMode === "in" ? "up" : "in");
-                    setAuthMsg("");
-                  }}
-                  className="text-amber-200/80 underline-offset-2 hover:underline"
-                >
-                  {authMode === "in"
-                    ? "New here? Create an account"
-                    : "Already have an account? Sign in"}
-                </button>
+                <span className="flex items-center gap-3">
+                  <button
+                    onClick={() => {
+                      setAuthMode(authMode === "in" ? "up" : "in");
+                      setAuthMsg("");
+                    }}
+                    className="text-amber-200/80 underline-offset-2 hover:underline"
+                  >
+                    {authMode === "in"
+                      ? "New here? Create an account"
+                      : "Already have an account? Sign in"}
+                  </button>
+                  {authMode === "in" && (
+                    <button
+                      onClick={handleForgotPassword}
+                      className="text-amber-200/80 underline-offset-2 hover:underline"
+                    >
+                      Forgot password?
+                    </button>
+                  )}
+                </span>
                 {liveStatus && <span className="text-zinc-400">{liveStatus}</span>}
               </div>
               {authMsg && <p className="mt-2 text-xs text-amber-100/90">{authMsg}</p>}
