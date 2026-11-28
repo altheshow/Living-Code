@@ -11,6 +11,7 @@ create table if not exists public.cabinets (
   owner_id uuid not null references auth.users (id) on delete cascade,
   name text not null default 'My Cabinet',
   appearance text not null default 'midnight',
+  paid_at timestamptz,  -- the $1.99 one-time stamp; null = preview cabinet
   created_at timestamptz not null default now()
 );
 

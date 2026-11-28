@@ -39,10 +39,19 @@ function rowToFolder(r: FolderRow): Folder {
 // Load the signed-in owner's cabinet. On first sign-in there is no
 // cabinet yet: create one and seed it with the founder template, so a
 // new owner's cabinet starts as "mine as a demo template, make it yours."
+// paidAt is the $1.99 stamp: a timestamp once the cabinet is unlocked,
+// null while it is still a preview. If the column itself is missing
+// (the money-block migration hasn't run yet), every existing cabinet
+// predates the paywall — report it as grandfathered, never locked.
 export async function loadOrSeedCabinet(
   sb: SupabaseClient,
   userId: string,
-): Promise<{ cabinetId: string; folders: Folder[]; insights: InsightEntry[] }> {
+): Promise<{
+  cabinetId: string;
+  folders: Folder[];
+  insights: InsightEntry[];
+  paidAt: string | null;
+}> {
   const { data: cabs, error } = await sb
     .from("cabinets")
     .select("*")
@@ -89,8 +98,14 @@ export async function loadOrSeedCabinet(
     .order("created_at");
   if (iErr) throw iErr;
 
+  const paidAt =
+    "paid_at" in cabinet
+      ? ((cabinet.paid_at as string | null) ?? null)
+      : ((cabinet.created_at as string) ?? new Date(0).toISOString());
+
   return {
     cabinetId: cabinet.id as string,
+    paidAt,
     folders: (folderRows as FolderRow[]).map(rowToFolder),
     insights: (insightRows ?? []).map((r) => ({
       id: r.id as string,

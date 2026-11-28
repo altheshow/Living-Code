@@ -53,6 +53,11 @@ export default function Cabinet() {
   const [newSummary, setNewSummary] = useState("");
   const [folderMsg, setFolderMsg] = useState("");
 
+  // --- money block: the $1.99 unlock -----------------------------------------
+  const [paidAt, setPaidAt] = useState<string | null>(null);
+  const [payMsg, setPayMsg] = useState("");
+  const [payBusy, setPayBusy] = useState(false);
+
   // --- assistant keys (signed-in owners) -------------------------------------
   const [keys, setKeys] = useState<AssistantKey[]>([]);
   const [keyName, setKeyName] = useState("");
@@ -76,6 +81,7 @@ export default function Cabinet() {
         const data = await loadOrSeedCabinet(supabase!, u.id);
         if (cancelled) return;
         setCabinetId(data.cabinetId);
+        setPaidAt(data.paidAt);
         setLiveFolders(data.folders);
         setEntries(data.insights);
         setLiveStatus("");
@@ -101,6 +107,7 @@ export default function Cabinet() {
       } else {
         loadingFor.current = null;
         setCabinetId(null);
+        setPaidAt(null);
         setLiveFolders(null);
         setEntries([]);
       }
@@ -145,6 +152,87 @@ export default function Cabinet() {
     if (!supabase) return;
     await supabase.auth.signOut();
   }
+
+  // --- money block -----------------------------------------------------------
+  // Start: ask the checkout route for a Stripe page and go there. The
+  // payment itself happens on Stripe's page; nothing here touches a card.
+  async function startCheckout() {
+    if (!supabase || payBusy) return;
+    setPayBusy(true);
+    setPayMsg("");
+    try {
+      const { data } = await supabase.auth.getSession();
+      const token = data.session?.access_token;
+      if (!token) throw new Error("Sign in first.");
+      const res = await fetch("/api/checkout", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const out = (await res.json()) as {
+        url?: string;
+        alreadyPaid?: boolean;
+        paidAt?: string;
+        error?: string;
+      };
+      if (out.alreadyPaid) {
+        setPaidAt(out.paidAt ?? new Date().toISOString());
+        setPayMsg("Your cabinet is already unlocked.");
+        return;
+      }
+      if (!res.ok || !out.url) {
+        throw new Error(out.error ?? "The checkout could not be opened.");
+      }
+      window.location.href = out.url;
+    } catch (e) {
+      setPayMsg(e instanceof Error ? e.message : "The checkout could not be opened.");
+      setPayBusy(false);
+    }
+  }
+
+  // Return: Stripe sends the owner back with ?checkout=success and a
+  // session id. Verify it once, server-side, against Stripe's own
+  // record — the stamp lands only if Stripe says "paid".
+  const verifyRan = useRef(false);
+  useEffect(() => {
+    if (!supabase || !user || verifyRan.current) return;
+    const params = new URLSearchParams(window.location.search);
+    const mark = params.get("checkout");
+    if (!mark) return;
+    verifyRan.current = true;
+    window.history.replaceState({}, "", window.location.pathname);
+    if (mark === "cancelled") {
+      setPayMsg("Checkout cancelled — nothing was charged.");
+      return;
+    }
+    const sessionId = params.get("session_id");
+    if (mark !== "success" || !sessionId) return;
+    setPayMsg("Confirming your payment…");
+    (async () => {
+      try {
+        const { data } = await supabase.auth.getSession();
+        const token = data.session?.access_token;
+        if (!token) throw new Error("Sign in to finish unlocking.");
+        const res = await fetch("/api/checkout/verify", {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ session_id: sessionId }),
+        });
+        const out = (await res.json()) as { paidAt?: string; error?: string };
+        if (!res.ok || !out.paidAt) {
+          throw new Error(out.error ?? "Payment could not be confirmed yet.");
+        }
+        setPaidAt(out.paidAt);
+        setPayMsg("Payment confirmed — your cabinet is unlocked for good.");
+      } catch (e) {
+        setPayMsg(
+          e instanceof Error ? e.message : "Payment could not be confirmed yet.",
+        );
+      }
+    })();
+  }, [supabase, user]);
 
   // Load the owner's keys once the cabinet is known.
   useEffect(() => {
@@ -294,6 +382,9 @@ export default function Cabinet() {
                 ) : (
                   <span className="text-zinc-400"> — loading…</span>
                 )}
+                {paidAt && (
+                  <span className="text-emerald-300"> Cabinet unlocked ✓</span>
+                )}
               </p>
               <button
                 onClick={handleSignOut}
@@ -355,6 +446,37 @@ export default function Cabinet() {
         </div>
       )}
 
+      {/* The money block — an unpaid owner's cabinet is a preview: they
+          can look through it, and one $1.99 payment unlocks the write
+          surfaces for good. A paid owner just sees the confirmation. */}
+      {user && cabinetId && paidAt === null && (
+        <section className="mb-6 rounded-xl border border-amber-200/30 bg-zinc-900 p-4">
+          <h2 className="font-serif text-lg text-amber-100">
+            Unlock your cabinet — $1.99, once
+          </h2>
+          <p className="mt-1 text-sm text-zinc-400">
+            This is your cabinet in preview. One payment — no subscription,
+            no renewal — opens filing, assistant keys, and your locked
+            drawer, for good.
+          </p>
+          <div className="mt-3 flex flex-wrap items-center gap-3">
+            <button
+              onClick={startCheckout}
+              disabled={payBusy}
+              className="rounded-lg bg-amber-400 px-4 py-2 text-sm font-semibold text-zinc-950 hover:bg-amber-300 disabled:opacity-60"
+            >
+              {payBusy ? "Opening checkout…" : "Unlock for $1.99"}
+            </button>
+            {payMsg && <span className="text-xs text-amber-100/90">{payMsg}</span>}
+          </div>
+        </section>
+      )}
+      {user && cabinetId && paidAt !== null && payMsg && (
+        <p className="mb-6 rounded-xl border border-emerald-300/30 bg-emerald-300/10 px-4 py-3 text-sm text-emerald-200">
+          {payMsg}
+        </p>
+      )}
+
       {/* Seek: one box — call-out jump + live find (v6 merge) */}
       <div className="sticky top-3 z-10 rounded-xl border border-amber-200/20 bg-zinc-900/95 p-3 shadow-lg backdrop-blur">
         <div className="flex gap-2">
@@ -414,8 +536,8 @@ export default function Cabinet() {
         );
       })}
 
-      {/* Add a folder — signed-in owners file into their own cabinet */}
-      {user && cabinetId && (
+      {/* Add a folder — signed-in, unlocked owners file into their cabinet */}
+      {user && cabinetId && paidAt !== null && (
         <section className="mt-10 rounded-xl border border-zinc-800 bg-zinc-900 p-4">
           <h2 className="font-serif text-lg text-zinc-100">File a new folder</h2>
           <div className="mt-3 grid gap-2">
@@ -460,7 +582,7 @@ export default function Cabinet() {
 
       {/* Assistant keys — the owner mints named keys; the raw key shows
           ONCE here and is never stored. No key opens the locked drawer. */}
-      {user && cabinetId && (
+      {user && cabinetId && paidAt !== null && (
         <section className="mt-6 rounded-xl border border-zinc-800 bg-zinc-900 p-4">
           <h2 className="font-serif text-lg text-zinc-100">Assistant keys</h2>
           <p className="mt-1 text-sm text-zinc-400">
@@ -608,27 +730,34 @@ export default function Cabinet() {
           )}
         </div>
 
-        <div className="mt-4 grid gap-2">
-          <input
-            value={heading}
-            onChange={(e) => setHeading(e.target.value)}
-            placeholder="Heading (optional)"
-            className="rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-amber-300/60 focus:outline-none"
-          />
-          <textarea
-            value={body}
-            onChange={(e) => setBody(e.target.value)}
-            placeholder="Write it by hand — it is stamped with the day written, and the stamp never changes."
-            rows={3}
-            className="rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-amber-300/60 focus:outline-none"
-          />
-          <button
-            onClick={saveEntry}
-            className="justify-self-start rounded-lg bg-amber-400 px-4 py-2 text-sm font-semibold text-zinc-950 hover:bg-amber-300"
-          >
-            {editingId ? "Save changes" : "Write entry"}
-          </button>
-        </div>
+        {user && cabinetId && paidAt === null ? (
+          <p className="mt-4 text-sm text-zinc-400">
+            The editor opens when your cabinet is unlocked — one $1.99
+            payment, above. What you write here will stay here.
+          </p>
+        ) : (
+          <div className="mt-4 grid gap-2">
+            <input
+              value={heading}
+              onChange={(e) => setHeading(e.target.value)}
+              placeholder="Heading (optional)"
+              className="rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-amber-300/60 focus:outline-none"
+            />
+            <textarea
+              value={body}
+              onChange={(e) => setBody(e.target.value)}
+              placeholder="Write it by hand — it is stamped with the day written, and the stamp never changes."
+              rows={3}
+              className="rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-amber-300/60 focus:outline-none"
+            />
+            <button
+              onClick={saveEntry}
+              className="justify-self-start rounded-lg bg-amber-400 px-4 py-2 text-sm font-semibold text-zinc-950 hover:bg-amber-300"
+            >
+              {editingId ? "Save changes" : "Write entry"}
+            </button>
+          </div>
+        )}
       </section>
     </div>
   );
