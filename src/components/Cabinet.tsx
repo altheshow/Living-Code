@@ -935,13 +935,88 @@ function FolderCard({
           {open ? "Close the file" : "Open the file →"}
         </button>
       )}
-      {hasPage && open && (
-        <div className="mt-3 rounded-lg border border-zinc-800 bg-zinc-950 p-4">
-          <p className="whitespace-pre-wrap text-sm leading-relaxed text-zinc-200">
-            {folder.body}
-          </p>
-        </div>
-      )}
+      {hasPage && open && <FilePage body={folder.body!} />}
+    </div>
+  );
+}
+
+// Al's numbered pages (2026-11-28): a long file page is cut into pages of
+// about a paperback page each, flipped with tabs that carry just the
+// number — no other info. Short pages show whole, with no tabs at all.
+const PAGE_CHARS = 3000;
+
+function splitPages(body: string): string[] {
+  if (body.length <= PAGE_CHARS) return [body];
+  const pages: string[] = [];
+  let i = 0;
+  while (i < body.length) {
+    let end = Math.min(i + PAGE_CHARS, body.length);
+    if (end < body.length) {
+      const slice = body.slice(i, end);
+      const nl = slice.lastIndexOf("\n");
+      const sp = slice.lastIndexOf(" ");
+      const cut =
+        nl > PAGE_CHARS - 400 ? nl + 1 : sp > PAGE_CHARS - 400 ? sp + 1 : PAGE_CHARS;
+      end = i + cut;
+    }
+    pages.push(body.slice(i, end));
+    i = end;
+  }
+  return pages;
+}
+
+function FilePage({ body }: { body: string }) {
+  const pages = useMemo(() => splitPages(body), [body]);
+  const [page, setPage] = useState(0);
+  if (pages.length <= 1) {
+    return (
+      <div className="mt-3 rounded-lg border border-zinc-800 bg-zinc-950 p-4">
+        <p className="whitespace-pre-wrap text-sm leading-relaxed text-zinc-200">
+          {body}
+        </p>
+      </div>
+    );
+  }
+  const current = Math.min(page, pages.length - 1);
+  const start = Math.max(0, Math.min(current - 4, pages.length - 9));
+  const windowNums: number[] = [];
+  for (let n = start; n < Math.min(start + 9, pages.length); n++) windowNums.push(n);
+  const tabCls = (active: boolean) =>
+    `min-w-9 rounded-lg border px-2 py-1.5 text-sm ${
+      active
+        ? "border-amber-300 bg-amber-400 font-semibold text-zinc-950"
+        : "border-zinc-700 text-zinc-200 hover:border-amber-300/60"
+    }`;
+  const arrowCls =
+    "min-w-9 rounded-lg border border-zinc-700 px-2 py-1.5 text-sm text-zinc-200 hover:border-amber-300/60 disabled:opacity-30 disabled:hover:border-zinc-700";
+  return (
+    <div className="mt-3 rounded-lg border border-zinc-800 bg-zinc-950 p-4">
+      <p className="whitespace-pre-wrap text-sm leading-relaxed text-zinc-200">
+        {pages[current]}
+      </p>
+      <div className="mt-4 flex flex-wrap items-center gap-1.5">
+        <button
+          onClick={() => setPage(Math.max(0, current - 1))}
+          disabled={current === 0}
+          className={arrowCls}
+          aria-label="Previous page"
+        >
+          ‹
+        </button>
+        {windowNums.map((n) => (
+          <button key={n} onClick={() => setPage(n)} className={tabCls(n === current)}>
+            {n + 1}
+          </button>
+        ))}
+        <button
+          onClick={() => setPage(Math.min(pages.length - 1, current + 1))}
+          disabled={current === pages.length - 1}
+          className={arrowCls}
+          aria-label="Next page"
+        >
+          ›
+        </button>
+      </div>
     </div>
   );
 }
