@@ -1035,7 +1035,7 @@ function FilePage({ body }: { body: string }) {
               }
             }
           }}
-          className="w-20 rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-1.5 text-sm text-zinc-100 focus:border-amber-300/60 focus:outline-none"
+          className="w-20 rounded-lg border-2 border-amber-300 bg-amber-400/10 px-2 py-1.5 text-center text-base font-semibold text-zinc-50 focus:outline-none"
         />
         <span>of {pages.length}</span>
         <button
@@ -1046,7 +1046,7 @@ function FilePage({ body }: { body: string }) {
               setDial("");
             }
           }}
-          className="rounded-lg border border-zinc-700 px-3 py-1.5 text-sm text-zinc-200 hover:border-amber-300/60"
+          className="rounded-lg border border-amber-300 bg-amber-400 px-3 py-1.5 text-sm font-semibold text-zinc-950 hover:bg-amber-300"
         >
           Go
         </button>
