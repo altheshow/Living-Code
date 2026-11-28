@@ -186,6 +186,37 @@ export default function Cabinet() {
     }
   }
 
+  // Add one of the owner's own photos or videos to a Personal Insight
+  // entry (Al's ask, 2026-11-28): same machinery as a folder page — the
+  // file goes to private storage under the owner's id, the entry gains a
+  // "FILE: <path>" line, and the reader plays it from that line. The
+  // security does not move: insight_entries stay owner-only, and the
+  // assistant door never queries them.
+  async function addMediaToInsight(entryId: string, file: File) {
+    if (!supabase || !user) return;
+    try {
+      const path = await uploadFolderFile(
+        supabase,
+        user.id,
+        `insight-${entryId}`,
+        file,
+      );
+      const entry = entries.find((e) => e.id === entryId);
+      if (!entry) return;
+      const line = `FILE: ${path}`;
+      const next =
+        entry.body.trim().length > 0
+          ? `${entry.body.replace(/\s+$/, "")}\n\n${line}\n`
+          : `${line}\n`;
+      await updateInsight(supabase, entryId, entry.heading, next);
+      setEntries((prev) =>
+        prev.map((e) => (e.id === entryId ? { ...e, body: next } : e)),
+      );
+    } catch {
+      // leave the entry as it was — a failed upload must not fake one
+    }
+  }
+
   // Load (or seed) the owner's cabinet whenever a session appears.
   const loadingFor = useRef<string | null>(null);
   useEffect(() => {
@@ -1210,30 +1241,20 @@ export default function Cabinet() {
 
         <div className="mt-4 grid gap-3">
           {entries.map((entry) => (
-            <article
+            <InsightCard
               key={entry.id}
-              className="rounded-lg bg-[#2a2135] p-4 text-zinc-100 ring-1 ring-purple-200/10"
-            >
-              {entry.heading && (
-                <h3 className="font-serif text-base text-purple-100">
-                  {entry.heading}
-                </h3>
-              )}
-              <p className="whitespace-pre-wrap text-sm">{entry.body}</p>
-              <div className="mt-2 flex items-center justify-between text-[11px] uppercase tracking-wide text-zinc-400">
-                <span>Written {entry.writtenOn}</span>
-                <button
-                  onClick={() => {
-                    setEditingId(entry.id);
-                    setHeading(entry.heading);
-                    setBody(entry.body);
-                  }}
-                  className="rounded border border-zinc-600 px-2 py-0.5 text-zinc-300 hover:border-amber-300/60"
-                >
-                  Edit
-                </button>
-              </div>
-            </article>
+              entry={entry}
+              onEdit={() => {
+                setEditingId(entry.id);
+                setHeading(entry.heading);
+                setBody(entry.body);
+              }}
+              onAddMedia={
+                user && cabinetId && paidAt !== null
+                  ? addMediaToInsight
+                  : undefined
+              }
+            />
           ))}
           {entries.length === 0 && (
             <p className="text-sm text-zinc-500">
@@ -1260,8 +1281,8 @@ export default function Cabinet() {
             <textarea
               value={body}
               onChange={(e) => setBody(e.target.value)}
-              placeholder="Write it by hand — it is stamped with the day written, and the stamp never changes."
-              rows={3}
+              placeholder="Write, or paste a whole page — it is stamped with the day written, and the stamp never changes."
+              rows={8}
               className="rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-amber-300/60 focus:outline-none"
             />
             <button
@@ -1457,6 +1478,102 @@ function FolderCard({
         </p>
       )}
     </div>
+  );
+}
+
+// A Personal Insight entry, given the same manners as a folder's file
+// page (Al's ask, 2026-11-28): it stays small on the outside — heading,
+// stamp, dashed page line — and opens into the same reader, with the
+// same Add photo or video. The security is untouched: entries live in
+// insight_entries, which the assistant door never queries and no key
+// opens; only the owner's own session renders this card.
+function InsightCard({
+  entry,
+  onEdit,
+  onAddMedia,
+}: {
+  entry: InsightEntry;
+  onEdit: () => void;
+  onAddMedia?: (id: string, file: File) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const pageLen = entry.body?.length ?? 0;
+  const hasPage = pageLen > 0;
+  const pagePct = hasPage
+    ? Math.min(100, Math.max(6, (Math.sqrt(pageLen) / Math.sqrt(1_000_000)) * 100))
+    : 0;
+  return (
+    <article className="rounded-lg bg-[#2a2135] p-4 text-zinc-100 ring-1 ring-purple-200/10">
+      <div className="flex items-baseline justify-between gap-3">
+        {entry.heading ? (
+          <h3 className="font-serif text-base text-purple-100">
+            {entry.heading}
+          </h3>
+        ) : (
+          <span />
+        )}
+        {hasPage && (
+          <span className="shrink-0 rounded-full border border-purple-200/30 px-2 py-0.5 text-[11px] text-purple-200/80">
+            File page inside
+          </span>
+        )}
+      </div>
+      {hasPage && (
+        <div className="mt-3" aria-hidden>
+          <div
+            className="border-t-2 border-dashed border-purple-200/40"
+            style={{ width: `${pagePct}%` }}
+          />
+          <p className="mt-1 text-[11px] text-zinc-500">
+            {pageLen.toLocaleString("en-CA")} characters inside
+          </p>
+        </div>
+      )}
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        {hasPage && (
+          <button
+            onClick={() => setOpen((v) => !v)}
+            className="rounded-lg border border-zinc-600 px-3 py-1.5 text-sm text-zinc-200 hover:border-amber-300/60"
+          >
+            {open ? "Close the file" : "Open the file →"}
+          </button>
+        )}
+        <button
+          onClick={onEdit}
+          className="rounded-lg border border-zinc-600 px-3 py-1.5 text-sm text-zinc-200 hover:border-amber-300/60"
+        >
+          Edit
+        </button>
+        {onAddMedia && (
+          <>
+            <button
+              onClick={() => fileInputRef.current?.click()}
+              className="rounded-lg border border-zinc-600 px-3 py-1.5 text-sm text-zinc-200 hover:border-amber-300/60"
+            >
+              Add photo or video
+            </button>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*,video/*"
+              className="hidden"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) onAddMedia(entry.id, f);
+                e.target.value = "";
+              }}
+            />
+          </>
+        )}
+        <span className="ml-auto text-[11px] uppercase tracking-wide text-zinc-400">
+          Written {entry.writtenOn}
+        </span>
+      </div>
+      {hasPage && open && (
+        <FilePage body={entry.body} folderId={`insight-${entry.id}`} />
+      )}
+    </article>
   );
 }
 
