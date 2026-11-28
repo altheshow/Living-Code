@@ -1140,9 +1140,7 @@ function FilePage({ body, folderId }: { body: string; folderId: string }) {
   if (pages.length <= 1) {
     return (
       <div className="mt-3 rounded-lg border border-zinc-800 bg-zinc-950 p-4">
-        <p className="whitespace-pre-wrap text-sm leading-relaxed text-zinc-200">
-          {body}
-        </p>
+        <PageText text={body} />
       </div>
     );
   }
@@ -1216,9 +1214,75 @@ function FilePage({ body, folderId }: { body: string; folderId: string }) {
           Go
         </button>
       </div>
-      <p className="mt-4 whitespace-pre-wrap text-sm leading-relaxed text-zinc-200">
-        {pages[current]}
-      </p>
+      <div className="mt-4">
+        <PageText text={pages[current]} />
+      </div>
+    </div>
+  );
+}
+
+// Image pages (2026-11-28, Al's ask): a page is still text — but a line
+// that is a picture's address on its own renders as the picture, right
+// there in the page, and every other web address in the text becomes a
+// tappable link instead of dead letters.
+const IMAGE_LINE = /^https?:\/\/\S+\.(png|jpe?g|webp|gif|avif)(\?\S*)?$/i;
+const URL_IN_TEXT = /(https?:\/\/[^\s]+)/g;
+
+function linkify(text: string, keyBase: string) {
+  return text.split(URL_IN_TEXT).map((part, i) =>
+    /^https?:\/\//.test(part) ? (
+      <a
+        key={`${keyBase}-${i}`}
+        href={part}
+        target="_blank"
+        rel="noreferrer"
+        className="break-all text-amber-200 underline decoration-amber-200/50 underline-offset-2"
+      >
+        {part}
+      </a>
+    ) : (
+      <span key={`${keyBase}-${i}`}>{part}</span>
+    ),
+  );
+}
+
+function PageText({ text }: { text: string }) {
+  const blocks: (string | { img: string })[] = [];
+  let buf: string[] = [];
+  for (const line of text.split("\n")) {
+    const trimmed = line.trim();
+    if (IMAGE_LINE.test(trimmed)) {
+      if (buf.length) {
+        blocks.push(buf.join("\n"));
+        buf = [];
+      }
+      blocks.push({ img: trimmed });
+    } else {
+      buf.push(line);
+    }
+  }
+  if (buf.length) blocks.push(buf.join("\n"));
+  return (
+    <div>
+      {blocks.map((b, i) =>
+        typeof b === "string" ? (
+          <p
+            key={i}
+            className="whitespace-pre-wrap text-sm leading-relaxed text-zinc-200"
+          >
+            {linkify(b, `b${i}`)}
+          </p>
+        ) : (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            key={i}
+            src={b.img}
+            alt=""
+            loading="lazy"
+            className="my-2 w-full rounded-lg border border-zinc-800"
+          />
+        ),
+      )}
     </div>
   );
 }
