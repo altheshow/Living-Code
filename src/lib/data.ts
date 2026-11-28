@@ -351,3 +351,174 @@ export async function updateInsight(
     .eq("id", id);
   if (error) throw error;
 }
+
+// --- Feature board ----------------------------------------------------------
+// The app's public square (decided 2026-11-26): anyone signed in may
+// suggest and vote; voting lives in yearly rounds. When a round closes,
+// the founder answers the top idea in public — Built, or Passed WITH a
+// note. A Pass without a note is refused here, in the data layer, so
+// there is no silent graveyard. Founder powers are enforced by RLS
+// (the founders table); these functions just carry the actions.
+
+export interface BoardRound {
+  id: string;
+  year: number;
+  status: "open" | "closed";
+  roundNo: number; // chronological: 1, 2, 3… by creation order
+}
+
+export interface BoardSuggestion {
+  id: string;
+  roundId: string;
+  authorLabel: string;
+  title: string;
+  benefit: string;
+  outcome: "built" | "passed" | null;
+  passNote: string | null;
+  votes: number;
+  mine: boolean; // the signed-in user has voted for this one
+  createdAt: string;
+}
+
+export async function loadBoard(
+  sb: SupabaseClient,
+  userId: string,
+): Promise<{
+  round: BoardRound | null;
+  suggestions: BoardSuggestion[];
+  decided: BoardSuggestion[];
+}> {
+  const { data: roundRows, error: rErr } = await sb
+    .from("feature_rounds")
+    .select("*")
+    .order("created_at");
+  if (rErr) throw rErr;
+  const rounds = (roundRows ?? []).map((r, i) => ({
+    id: r.id as string,
+    year: r.year as number,
+    status: r.status as "open" | "closed",
+    roundNo: i + 1,
+  }));
+  const round = rounds.length ? rounds[rounds.length - 1] : null;
+
+  const { data: sugRows, error: sErr } = await sb
+    .from("feature_suggestions")
+    .select("*")
+    .order("created_at");
+  if (sErr) throw sErr;
+
+  const ids = (sugRows ?? []).map((r) => r.id as string);
+  const counts = new Map<string, number>();
+  const mine = new Set<string>();
+  if (ids.length) {
+    const { data: voteRows, error: vErr } = await sb
+      .from("feature_votes")
+      .select("suggestion_id, voter_id")
+      .in("suggestion_id", ids);
+    if (vErr) throw vErr;
+    for (const v of voteRows ?? []) {
+      const sid = v.suggestion_id as string;
+      counts.set(sid, (counts.get(sid) ?? 0) + 1);
+      if (v.voter_id === userId) mine.add(sid);
+    }
+  }
+
+  const all: BoardSuggestion[] = (sugRows ?? []).map((r) => ({
+    id: r.id as string,
+    roundId: r.round_id as string,
+    authorLabel: (r.author_label as string) || "A member",
+    title: r.title as string,
+    benefit: (r.benefit as string) || "",
+    outcome: (r.outcome as "built" | "passed" | null) ?? null,
+    passNote: (r.pass_note as string | null) ?? null,
+    votes: counts.get(r.id as string) ?? 0,
+    mine: mine.has(r.id as string),
+    createdAt: r.created_at as string,
+  }));
+
+  return {
+    round,
+    suggestions: round ? all.filter((s) => s.roundId === round.id) : [],
+    decided: all
+      .filter((s) => s.outcome !== null)
+      .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1)),
+  };
+}
+
+export async function addSuggestion(
+  sb: SupabaseClient,
+  roundId: string,
+  authorLabel: string,
+  title: string,
+  benefit: string,
+): Promise<void> {
+  const { error } = await sb.from("feature_suggestions").insert({
+    round_id: roundId,
+    author_label: authorLabel,
+    title,
+    benefit,
+  });
+  if (error) throw error;
+}
+
+export async function toggleVote(
+  sb: SupabaseClient,
+  suggestionId: string,
+  userId: string,
+  hasVoted: boolean,
+): Promise<void> {
+  if (hasVoted) {
+    const { error } = await sb
+      .from("feature_votes")
+      .delete()
+      .eq("suggestion_id", suggestionId)
+      .eq("voter_id", userId);
+    if (error) throw error;
+  } else {
+    const { error } = await sb
+      .from("feature_votes")
+      .insert({ suggestion_id: suggestionId, voter_id: userId });
+    if (error) throw error;
+  }
+}
+
+// Founder only (RLS enforces): close the round — voting freezes.
+export async function closeRound(
+  sb: SupabaseClient,
+  roundId: string,
+): Promise<void> {
+  const { error } = await sb
+    .from("feature_rounds")
+    .update({ status: "closed", closed_at: new Date().toISOString() })
+    .eq("id", roundId);
+  if (error) throw error;
+}
+
+// Founder only: open the next round.
+export async function openNextRound(sb: SupabaseClient): Promise<void> {
+  const { error } = await sb
+    .from("feature_rounds")
+    .insert({ year: new Date().getFullYear(), status: "open" });
+  if (error) throw error;
+}
+
+// Founder only: the public verdict. A Pass REQUIRES its note — refused
+// here without one, so no idea ever disappears quietly.
+export async function setOutcome(
+  sb: SupabaseClient,
+  suggestionId: string,
+  outcome: "built" | "passed",
+  passNote: string,
+): Promise<void> {
+  if (outcome === "passed" && !passNote.trim()) {
+    throw new Error("A pass needs its public note — no silent graveyard.");
+  }
+  const { error } = await sb
+    .from("feature_suggestions")
+    .update({
+      outcome,
+      pass_note: outcome === "passed" ? passNote.trim() : null,
+    })
+    .eq("id", suggestionId);
+  if (error) throw error;
+}

@@ -7,16 +7,24 @@ import { createClient, isSupabaseConfigured } from "@/lib/supabase";
 import {
   addFolder,
   addInsight,
+  addSuggestion,
+  closeRound,
   deleteFolder,
   listKeys,
+  loadBoard,
   loadFolderBody,
   loadOrSeedCabinet,
   mintKey,
+  openNextRound,
   revokeKey,
+  setOutcome,
+  toggleVote,
   updateFolderBody,
   updateInsight,
   uploadFolderFile,
   type AssistantKey,
+  type BoardRound,
+  type BoardSuggestion,
   type InsightEntry,
   type KeyLevel,
 } from "@/lib/data";
@@ -77,6 +85,17 @@ export default function Cabinet() {
   const [keyLevel, setKeyLevel] = useState<KeyLevel>("read_file");
   const [freshKey, setFreshKey] = useState<string | null>(null);
   const [keysMsg, setKeysMsg] = useState("");
+
+  // --- feature board (the public square) --------------------------------------
+  const [boardRound, setBoardRound] = useState<BoardRound | null>(null);
+  const [boardSuggestions, setBoardSuggestions] = useState<BoardSuggestion[]>([]);
+  const [boardDecided, setBoardDecided] = useState<BoardSuggestion[]>([]);
+  const [boardMsg, setBoardMsg] = useState("");
+  const [sugName, setSugName] = useState("");
+  const [sugTitle, setSugTitle] = useState("");
+  const [sugBenefit, setSugBenefit] = useState("");
+  const [passNotes, setPassNotes] = useState<Record<string, string>>({});
+  const isFounder = user?.email === "allanschoffer@icloud.com";
 
   const folders = user && liveFolders ? liveFolders : DEMO_FOLDERS;
 
@@ -390,6 +409,97 @@ export default function Cabinet() {
       cancelled = true;
     };
   }, [supabase, cabinetId]);
+
+  // Load the feature board once signed in (it is the public square —
+  // readable by every signed-in member, founder or not).
+  const refreshBoard = async () => {
+    if (!supabase || !user) return;
+    const b = await loadBoard(supabase, user.id);
+    setBoardRound(b.round);
+    setBoardSuggestions(b.suggestions);
+    setBoardDecided(b.decided);
+  };
+  useEffect(() => {
+    if (!supabase || !user || paidAt === null) return;
+    let cancelled = false;
+    loadBoard(supabase, user.id)
+      .then((b) => {
+        if (cancelled) return;
+        setBoardRound(b.round);
+        setBoardSuggestions(b.suggestions);
+        setBoardDecided(b.decided);
+      })
+      .catch(() => {
+        if (!cancelled) setBoardMsg("Could not load the feature board.");
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [supabase, user, paidAt]);
+
+  async function handleSuggest() {
+    if (!supabase || !boardRound || !sugTitle.trim()) return;
+    setBoardMsg("");
+    try {
+      await addSuggestion(
+        supabase,
+        boardRound.id,
+        sugName.trim() || "A member",
+        sugTitle.trim(),
+        sugBenefit.trim(),
+      );
+      setSugTitle("");
+      setSugBenefit("");
+      await refreshBoard();
+    } catch (e) {
+      setBoardMsg(e instanceof Error ? e.message : "Could not post that suggestion.");
+    }
+  }
+
+  async function handleVote(s: BoardSuggestion) {
+    if (!supabase || !user || !boardRound || boardRound.status !== "open") return;
+    setBoardMsg("");
+    try {
+      await toggleVote(supabase, s.id, user.id, s.mine);
+      await refreshBoard();
+    } catch (e) {
+      setBoardMsg(e instanceof Error ? e.message : "That vote did not land.");
+    }
+  }
+
+  async function handleCloseRound() {
+    if (!supabase || !boardRound) return;
+    setBoardMsg("");
+    try {
+      await closeRound(supabase, boardRound.id);
+      await refreshBoard();
+    } catch (e) {
+      setBoardMsg(e instanceof Error ? e.message : "Could not close the round.");
+    }
+  }
+
+  async function handleOpenRound() {
+    if (!supabase) return;
+    setBoardMsg("");
+    try {
+      await openNextRound(supabase);
+      await refreshBoard();
+    } catch (e) {
+      setBoardMsg(e instanceof Error ? e.message : "Could not open the next round.");
+    }
+  }
+
+  async function handleOutcome(s: BoardSuggestion, outcome: "built" | "passed") {
+    if (!supabase) return;
+    setBoardMsg("");
+    try {
+      await setOutcome(supabase, s.id, outcome, passNotes[s.id] ?? "");
+      await refreshBoard();
+    } catch (e) {
+      setBoardMsg(e instanceof Error ? e.message : "That verdict did not land.");
+    }
+  }
 
   async function handleMint() {
     if (!supabase || !cabinetId || !keyName.trim()) return;
@@ -874,6 +984,207 @@ export default function Cabinet() {
             </button>
           </div>
           {keysMsg && <p className="mt-2 text-xs text-amber-100/90">{keysMsg}</p>}
+        </section>
+      )}
+
+      {/* Feature board — the public square. Suggestions are possibly
+          included in a future update; we read everything, no promises.
+          Yearly rounds; a close freezes voting; the top idea is answered
+          in public — Built, or Passed with the reason posted. */}
+      {user && paidAt !== null && (
+        <section className="mt-6 rounded-xl border border-zinc-800 bg-zinc-900 p-4">
+          <h2 className="font-serif text-lg text-zinc-100">Feature board</h2>
+          <p className="mt-1 text-sm text-zinc-400">
+            Suggest a feature — it may be included in a future update. We
+            read everything; no promises. Voting runs in yearly rounds, and
+            when a round closes, the top idea is answered in public: built,
+            or passed with the reason posted. No silent graveyard.
+          </p>
+
+          {boardRound ? (
+            <p className="mt-3 text-xs uppercase tracking-wide text-zinc-500">
+              Round {boardRound.roundNo} · {boardRound.year} ·{" "}
+              {boardRound.status === "open" ? "Open" : "Closed"}
+            </p>
+          ) : (
+            <p className="mt-3 text-sm text-zinc-500">
+              The first round opens soon.
+            </p>
+          )}
+
+          <div className="mt-3 grid gap-2">
+            {[...boardSuggestions]
+              .sort((a, b) => b.votes - a.votes)
+              .map((s) => (
+                <div
+                  key={s.id}
+                  className="rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="text-sm">
+                      <span className="text-zinc-100">{s.title}</span>{" "}
+                      <span className="text-zinc-500">· {s.authorLabel}</span>
+                      {s.benefit && (
+                        <span className="block text-xs text-zinc-400">
+                          {s.benefit}
+                        </span>
+                      )}
+                      {s.outcome && (
+                        <span className="mt-1 block text-xs">
+                          <span
+                            className={
+                              s.outcome === "built"
+                                ? "text-emerald-300"
+                                : "text-amber-200"
+                            }
+                          >
+                            {s.outcome === "built" ? "Built" : "Passed"}
+                          </span>
+                          {s.passNote && (
+                            <span className="text-zinc-400">
+                              {" "}
+                              — {s.passNote}
+                            </span>
+                          )}
+                        </span>
+                      )}
+                    </div>
+                    {boardRound?.status === "open" && !s.outcome && (
+                      <button
+                        onClick={() => handleVote(s)}
+                        className={
+                          s.mine
+                            ? "rounded border border-amber-300/60 bg-amber-300/10 px-2 py-1 text-xs text-amber-200"
+                            : "rounded border border-zinc-700 px-2 py-1 text-xs text-zinc-300 hover:border-amber-300/60 hover:text-amber-200"
+                        }
+                      >
+                        {s.mine ? "Voted" : "Vote"} · {s.votes}
+                      </button>
+                    )}
+                    {boardRound?.status !== "open" && !s.outcome && (
+                      <span className="text-xs text-zinc-500">
+                        {s.votes} vote{s.votes === 1 ? "" : "s"}
+                      </span>
+                    )}
+                  </div>
+                  {isFounder &&
+                    boardRound?.status === "closed" &&
+                    !s.outcome && (
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        <input
+                          value={passNotes[s.id] ?? ""}
+                          onChange={(e) =>
+                            setPassNotes((prev) => ({
+                              ...prev,
+                              [s.id]: e.target.value,
+                            }))
+                          }
+                          placeholder="Public note (required to pass)"
+                          className="min-w-44 flex-1 rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-xs text-zinc-100 placeholder:text-zinc-500 focus:border-amber-300/60 focus:outline-none"
+                        />
+                        <button
+                          onClick={() => handleOutcome(s, "built")}
+                          className="rounded border border-emerald-400/50 px-2 py-1 text-xs text-emerald-300 hover:bg-emerald-400/10"
+                        >
+                          Mark built
+                        </button>
+                        <button
+                          onClick={() => handleOutcome(s, "passed")}
+                          className="rounded border border-amber-300/50 px-2 py-1 text-xs text-amber-200 hover:bg-amber-300/10"
+                        >
+                          Mark passed
+                        </button>
+                      </div>
+                    )}
+                </div>
+              ))}
+            {boardRound && boardSuggestions.length === 0 && (
+              <p className="text-sm text-zinc-500">
+                No suggestions yet this round — be the first.
+              </p>
+            )}
+          </div>
+
+          {boardRound?.status === "open" && (
+            <div className="mt-3 grid gap-2">
+              <input
+                value={sugName}
+                onChange={(e) => setSugName(e.target.value)}
+                placeholder="Your name, shown on the board (optional)"
+                className="rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-amber-300/60 focus:outline-none"
+              />
+              <input
+                value={sugTitle}
+                onChange={(e) => setSugTitle(e.target.value)}
+                placeholder="What's the feature?"
+                className="rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-amber-300/60 focus:outline-none"
+              />
+              <input
+                value={sugBenefit}
+                onChange={(e) => setSugBenefit(e.target.value)}
+                placeholder="What would it do for you?"
+                className="rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-amber-300/60 focus:outline-none"
+              />
+              <button
+                onClick={handleSuggest}
+                className="justify-self-start rounded-lg bg-amber-400 px-4 py-2 text-sm font-semibold text-zinc-950 hover:bg-amber-300"
+              >
+                Suggest a feature
+              </button>
+            </div>
+          )}
+
+          {isFounder && boardRound?.status === "open" && (
+            <button
+              onClick={handleCloseRound}
+              className="mt-3 rounded border border-zinc-700 px-3 py-1.5 text-xs text-zinc-300 hover:border-red-400/60 hover:text-red-300"
+            >
+              Close round {boardRound.roundNo} (founder)
+            </button>
+          )}
+          {isFounder && boardRound?.status === "closed" && (
+            <button
+              onClick={handleOpenRound}
+              className="mt-3 rounded border border-zinc-700 px-3 py-1.5 text-xs text-zinc-300 hover:border-amber-300/60 hover:text-amber-200"
+            >
+              Open the next round (founder)
+            </button>
+          )}
+
+          {boardDecided.length > 0 && (
+            <div className="mt-4">
+              <h3 className="text-sm font-medium text-zinc-200">
+                Answered in public
+              </h3>
+              <div className="mt-2 grid gap-2">
+                {boardDecided.map((s) => (
+                  <div
+                    key={s.id}
+                    className="rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm"
+                  >
+                    <span className="text-zinc-100">{s.title}</span>{" "}
+                    <span
+                      className={
+                        s.outcome === "built"
+                          ? "text-emerald-300"
+                          : "text-amber-200"
+                      }
+                    >
+                      · {s.outcome === "built" ? "Built" : "Passed"}
+                    </span>
+                    {s.passNote && (
+                      <span className="block text-xs text-zinc-400">
+                        {s.passNote}
+                      </span>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+          {boardMsg && (
+            <p className="mt-2 text-xs text-amber-100/90">{boardMsg}</p>
+          )}
         </section>
       )}
 
