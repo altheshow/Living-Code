@@ -141,6 +141,22 @@ export async function loadFolderBody(
   return (data?.body as string | null) ?? "";
 }
 
+// Remove one folder from the owner's cabinet — the owner's own hand
+// only (the assistant door cannot delete). Returns true when a row was
+// actually deleted, so the UI never pretends a removal happened.
+export async function deleteFolder(
+  sb: SupabaseClient,
+  folderId: string,
+): Promise<boolean> {
+  const { data, error } = await sb
+    .from("folders")
+    .delete()
+    .eq("id", folderId)
+    .select("id");
+  if (error) throw error;
+  return (data ?? []).length > 0;
+}
+
 export async function addFolder(
   sb: SupabaseClient,
   cabinetId: string,

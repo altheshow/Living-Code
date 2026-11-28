@@ -7,6 +7,7 @@ import { createClient, isSupabaseConfigured } from "@/lib/supabase";
 import {
   addFolder,
   addInsight,
+  deleteFolder,
   listKeys,
   loadFolderBody,
   loadOrSeedCabinet,
@@ -92,6 +93,24 @@ export default function Cabinet() {
       );
     } catch {
       // leave the page unloaded — the card says so and a re-open retries
+    }
+  }
+
+  // Remove a folder (Al's ask, 2026-11-28): owner-only, from the card.
+  // The bookmark for that file goes with it.
+  async function removeFolder(id: string) {
+    if (!supabase || !liveFolders) return;
+    try {
+      const gone = await deleteFolder(supabase, id);
+      if (!gone) return;
+      try {
+        window.localStorage.removeItem(`lc-page-${id}`);
+      } catch {
+        // no bookmark to clear — fine
+      }
+      setLiveFolders((prev) => (prev ? prev.filter((f) => f.id !== id) : prev));
+    } catch {
+      // leave the folder standing — a failed removal must not fake one
     }
   }
 
@@ -642,6 +661,7 @@ export default function Cabinet() {
                   folder={folder}
                   jumped={jumpedId === folder.id}
                   onOpen={ensureFolderBody}
+                  onRemove={liveFolders ? removeFolder : undefined}
                   refCb={(el) => {
                     folderRefs.current[folder.id] = el;
                   }}
@@ -896,13 +916,16 @@ function FolderCard({
   jumped,
   refCb,
   onOpen,
+  onRemove,
 }: {
   folder: Folder;
   jumped: boolean;
   refCb: (el: HTMLDivElement | null) => void;
   onOpen?: (id: string) => void;
+  onRemove?: (id: string) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const [confirming, setConfirming] = useState(false);
   // The list knows the page's length before it holds the page itself.
   const pageLen = folder.body?.length ?? folder.bodyLen ?? 0;
   const hasPage = pageLen > 0;
@@ -950,16 +973,45 @@ function FolderCard({
           </p>
         </div>
       )}
-      {hasPage && (
-        <button
-          onClick={() => {
-            if (!open) onOpen?.(folder.id);
-            setOpen((v) => !v);
-          }}
-          className="mt-2 rounded-lg border border-zinc-700 px-3 py-1.5 text-sm text-zinc-200 hover:border-amber-300/60"
-        >
-          {open ? "Close the file" : "Open the file →"}
-        </button>
+      {(hasPage || onRemove) && (
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          {hasPage && (
+            <button
+              onClick={() => {
+                if (!open) onOpen?.(folder.id);
+                setOpen((v) => !v);
+              }}
+              className="rounded-lg border border-zinc-700 px-3 py-1.5 text-sm text-zinc-200 hover:border-amber-300/60"
+            >
+              {open ? "Close the file" : "Open the file →"}
+            </button>
+          )}
+          {onRemove && !confirming && (
+            <button
+              onClick={() => setConfirming(true)}
+              className="rounded-lg border border-zinc-700 px-3 py-1.5 text-sm text-zinc-200 hover:border-amber-300/60"
+            >
+              Remove file
+            </button>
+          )}
+          {onRemove && confirming && (
+            <>
+              <span className="text-sm text-zinc-300">Remove for good?</span>
+              <button
+                onClick={() => onRemove(folder.id)}
+                className="rounded-lg border border-zinc-700 px-3 py-1.5 text-sm text-zinc-200 hover:border-amber-300/60"
+              >
+                Yes, remove it
+              </button>
+              <button
+                onClick={() => setConfirming(false)}
+                className="rounded-lg border border-zinc-700 px-3 py-1.5 text-sm text-zinc-200 hover:border-amber-300/60"
+              >
+                Keep it
+              </button>
+            </>
+          )}
+        </div>
       )}
       {hasPage && open && folder.body && (
         <FilePage body={folder.body} folderId={folder.id} />
