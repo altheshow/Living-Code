@@ -24,6 +24,15 @@ export default function Home() {
       <Cabinet />
       <footer className="pb-10 text-center text-xs text-zinc-600">
         Living Code — $1.99, once. No subscription. Your cabinet is yours.
+        <span className="mt-2 block">
+          <a className="underline" href="/privacy">
+            Privacy
+          </a>
+          {" · "}
+          <a className="underline" href="/support">
+            Support
+          </a>
+        </span>
       </footer>
     </main>
   );
