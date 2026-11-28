@@ -992,10 +992,7 @@ function FilePage({ body }: { body: string }) {
     "min-w-9 rounded-lg border border-zinc-700 px-2 py-1.5 text-sm text-zinc-200 hover:border-amber-300/60 disabled:opacity-30 disabled:hover:border-zinc-700";
   return (
     <div className="mt-3 rounded-lg border border-zinc-800 bg-zinc-950 p-4">
-      <p className="whitespace-pre-wrap text-sm leading-relaxed text-zinc-200">
-        {pages[current]}
-      </p>
-      <div className="mt-4 flex flex-wrap items-center gap-1.5">
+      <div className="flex flex-wrap items-center gap-1.5">
         <button
           onClick={() => setPage(Math.max(0, current - 1))}
           disabled={current === 0}
@@ -1051,6 +1048,9 @@ function FilePage({ body }: { body: string }) {
           Go
         </button>
       </div>
+      <p className="mt-4 whitespace-pre-wrap text-sm leading-relaxed text-zinc-200">
+        {pages[current]}
+      </p>
     </div>
   );
 }
