@@ -935,7 +935,7 @@ function FolderCard({
           {open ? "Close the file" : "Open the file →"}
         </button>
       )}
-      {hasPage && open && <FilePage body={folder.body!} />}
+      {hasPage && open && <FilePage body={folder.body!} folderId={folder.id} />}
     </div>
   );
 }
@@ -965,10 +965,27 @@ function splitPages(body: string): string[] {
   return pages;
 }
 
-function FilePage({ body }: { body: string }) {
+function FilePage({ body, folderId }: { body: string; folderId: string }) {
   const pages = useMemo(() => splitPages(body), [body]);
-  const [page, setPage] = useState(0);
+  // Al's bookmark (2026-11-28): the reader remembers the page he was on
+  // and opens back up to it. Saved on every flip, kept on this device.
+  const storeKey = `lc-page-${folderId}`;
+  const [page, setPage] = useState(() => {
+    try {
+      const saved = Number(window.localStorage.getItem(storeKey));
+      return Number.isFinite(saved) && saved > 0 ? saved : 0;
+    } catch {
+      return 0;
+    }
+  });
   const [dial, setDial] = useState("");
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(storeKey, String(page));
+    } catch {
+      // storage unavailable — the reader still works, it just won't remember
+    }
+  }, [page, storeKey]);
   if (pages.length <= 1) {
     return (
       <div className="mt-3 rounded-lg border border-zinc-800 bg-zinc-950 p-4">
