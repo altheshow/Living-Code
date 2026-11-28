@@ -15,6 +15,7 @@ import {
   revokeKey,
   updateFolderBody,
   updateInsight,
+  uploadFolderFile,
   type AssistantKey,
   type InsightEntry,
   type KeyLevel,
@@ -131,6 +132,38 @@ export default function Cabinet() {
       );
     } catch {
       // leave the folder as it was — a failed filing must not fake one
+    }
+  }
+
+  // Add one of the owner's own photos or videos to a folder (Al's ask,
+  // 2026-11-28): the file goes to private storage, the page gains a
+  // "FILE: <path>" line at its end, and the reader shows the picture or
+  // plays the film from that line.
+  async function addMediaToFolder(folderId: string, file: File) {
+    if (!supabase || !user || !liveFolders) return;
+    try {
+      const path = await uploadFolderFile(supabase, user.id, folderId, file);
+      const folder = liveFolders.find((f) => f.id === folderId);
+      if (!folder) return;
+      let body = folder.body;
+      if (body === undefined) {
+        body = (await loadFolderBody(supabase, folderId)) ?? "";
+      }
+      const line = `FILE: ${path}`;
+      const next =
+        body.trim().length > 0
+          ? `${body.replace(/\s+$/, "")}\n\n${line}\n`
+          : `${line}\n`;
+      await updateFolderBody(supabase, folderId, next);
+      setLiveFolders((prev) =>
+        prev
+          ? prev.map((f) =>
+              f.id === folderId ? { ...f, body: next, bodyLen: next.length } : f,
+            )
+          : prev,
+      );
+    } catch {
+      // leave the folder as it was — a failed upload must not fake one
     }
   }
 
@@ -683,6 +716,7 @@ export default function Cabinet() {
                   onOpen={ensureFolderBody}
                   onRemove={liveFolders ? removeFolder : undefined}
                   onAddFile={liveFolders ? addFileToFolder : undefined}
+                  onAddMedia={liveFolders && user ? addMediaToFolder : undefined}
                   refCb={(el) => {
                     folderRefs.current[folder.id] = el;
                   }}
@@ -939,6 +973,7 @@ function FolderCard({
   onOpen,
   onRemove,
   onAddFile,
+  onAddMedia,
 }: {
   folder: Folder;
   jumped: boolean;
@@ -946,11 +981,13 @@ function FolderCard({
   onOpen?: (id: string) => void;
   onRemove?: (id: string) => void;
   onAddFile?: (id: string, body: string) => void;
+  onAddMedia?: (id: string, file: File) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [adding, setAdding] = useState(false);
   const [draft, setDraft] = useState("");
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   // The list knows the page's length before it holds the page itself.
   const pageLen = folder.body?.length ?? folder.bodyLen ?? 0;
   const hasPage = pageLen > 0;
@@ -998,7 +1035,7 @@ function FolderCard({
           </p>
         </div>
       )}
-      {(hasPage || onRemove || (onAddFile && !hasPage)) && (
+      {(hasPage || onRemove || (onAddFile && !hasPage) || onAddMedia) && (
         <div className="mt-2 flex flex-wrap items-center gap-2">
           {hasPage && (
             <button
@@ -1043,6 +1080,27 @@ function FolderCard({
             >
               Add file
             </button>
+          )}
+          {onAddMedia && (
+            <>
+              <button
+                onClick={() => fileInputRef.current?.click()}
+                className="rounded-lg border border-zinc-700 px-3 py-1.5 text-sm text-zinc-200 hover:border-amber-300/60"
+              >
+                Add photo or video
+              </button>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*,video/*"
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) onAddMedia(folder.id, f);
+                  e.target.value = "";
+                }}
+              />
+            </>
           )}
         </div>
       )}
@@ -1227,6 +1285,7 @@ function FilePage({ body, folderId }: { body: string; folderId: string }) {
 // tappable link instead of dead letters.
 const IMAGE_LINE = /^https?:\/\/\S+\.(png|jpe?g|webp|gif|avif)(\?\S*)?$/i;
 const VIDEO_LINE = /^https?:\/\/\S+\.(mp4|webm|mov|m4v)(\?\S*)?$/i;
+const FILE_LINE = /^FILE:\s*(\S+)$/;
 const URL_IN_TEXT = /(https?:\/\/[^\s]+)/g;
 
 function linkify(text: string, keyBase: string) {
@@ -1248,15 +1307,27 @@ function linkify(text: string, keyBase: string) {
 }
 
 function PageText({ text }: { text: string }) {
-  const blocks: (string | { img: string } | { video: string })[] = [];
+  const blocks: (
+    | string
+    | { img: string }
+    | { video: string }
+    | { stored: string }
+  )[] = [];
   let buf: string[] = [];
+  const flush = () => {
+    if (buf.length) {
+      blocks.push(buf.join("\n"));
+      buf = [];
+    }
+  };
   for (const line of text.split("\n")) {
     const trimmed = line.trim();
-    if (IMAGE_LINE.test(trimmed) || VIDEO_LINE.test(trimmed)) {
-      if (buf.length) {
-        blocks.push(buf.join("\n"));
-        buf = [];
-      }
+    const fileMatch = trimmed.match(FILE_LINE);
+    if (fileMatch) {
+      flush();
+      blocks.push({ stored: fileMatch[1] });
+    } else if (IMAGE_LINE.test(trimmed) || VIDEO_LINE.test(trimmed)) {
+      flush();
       blocks.push(
         IMAGE_LINE.test(trimmed) ? { img: trimmed } : { video: trimmed },
       );
@@ -1264,7 +1335,7 @@ function PageText({ text }: { text: string }) {
       buf.push(line);
     }
   }
-  if (buf.length) blocks.push(buf.join("\n"));
+  flush();
   return (
     <div>
       {blocks.map((b, i) =>
@@ -1284,7 +1355,7 @@ function PageText({ text }: { text: string }) {
             loading="lazy"
             className="my-2 w-full rounded-lg border border-zinc-800"
           />
-        ) : (
+        ) : "video" in b ? (
           <video
             key={i}
             src={b.video}
@@ -1293,8 +1364,54 @@ function PageText({ text }: { text: string }) {
             preload="metadata"
             className="my-2 w-full rounded-lg border border-zinc-800"
           />
+        ) : (
+          <StoredMedia key={i} path={b.stored} />
         ),
       )}
     </div>
+  );
+}
+
+// One of the owner's own stored files: the page holds only its path, and
+// the view is a short-lived signed address minted on the spot — the
+// bucket itself stays private, and so does everything in it.
+function StoredMedia({ path }: { path: string }) {
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    if (!isSupabaseConfigured) return;
+    const sb = createClient();
+    let live = true;
+    sb.storage
+      .from("folder-files")
+      .createSignedUrl(path, 3600)
+      .then(({ data }) => {
+        if (live && data?.signedUrl) setUrl(data.signedUrl);
+      });
+    return () => {
+      live = false;
+    };
+  }, [path]);
+  if (!url) {
+    return <p className="my-2 text-sm text-zinc-500">Loading…</p>;
+  }
+  if (/\.(mp4|webm|mov|m4v)$/i.test(path)) {
+    return (
+      <video
+        src={url}
+        controls
+        playsInline
+        preload="metadata"
+        className="my-2 w-full rounded-lg border border-zinc-800"
+      />
+    );
+  }
+  return (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      src={url}
+      alt=""
+      loading="lazy"
+      className="my-2 w-full rounded-lg border border-zinc-800"
+    />
   );
 }

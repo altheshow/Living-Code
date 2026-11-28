@@ -171,6 +171,25 @@ export async function updateFolderBody(
   if (error) throw error;
 }
 
+// Store one of the owner's own photos or videos for a folder. The file
+// lands in the private "folder-files" bucket under the owner's id; the
+// folder's page keeps only a "FILE: <path>" line, and the reader swaps
+// that line for a short-lived signed view of the file. Returns the path.
+export async function uploadFolderFile(
+  sb: SupabaseClient,
+  userId: string,
+  folderId: string,
+  file: File,
+): Promise<string> {
+  const safeName = file.name.replace(/[^\w.\-]+/g, "_") || "file";
+  const path = `${userId}/${folderId}/${Date.now()}-${safeName}`;
+  const { error } = await sb.storage
+    .from("folder-files")
+    .upload(path, file, { contentType: file.type || undefined });
+  if (error) throw error;
+  return path;
+}
+
 export async function addFolder(
   sb: SupabaseClient,
   cabinetId: string,
