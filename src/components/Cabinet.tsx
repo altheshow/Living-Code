@@ -1,45 +1,152 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
-import { DEMO_FOLDERS, DRAWERS, type Folder } from "@/lib/demo-cabinet";
-
-interface InsightEntry {
-  id: string;
-  heading: string;
-  body: string;
-  writtenOn: string; // the WRITTEN stamp — set once, never changes
-}
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { User } from "@supabase/supabase-js";
+import { DEMO_FOLDERS, DRAWERS, type DrawerCode, type Folder } from "@/lib/demo-cabinet";
+import { createClient, isSupabaseConfigured } from "@/lib/supabase";
+import {
+  addFolder,
+  addInsight,
+  loadOrSeedCabinet,
+  updateInsight,
+  type InsightEntry,
+} from "@/lib/data";
 
 function today(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
 export default function Cabinet() {
+  const supabase = useMemo(() => (isSupabaseConfigured ? createClient() : null), []);
+
+  // --- session + live data -------------------------------------------------
+  const [user, setUser] = useState<User | null>(null);
+  const [cabinetId, setCabinetId] = useState<string | null>(null);
+  const [liveFolders, setLiveFolders] = useState<Folder[] | null>(null);
+  const [liveStatus, setLiveStatus] = useState<string>("");
+
+  // Auth form
+  const [authEmail, setAuthEmail] = useState("");
+  const [authPassword, setAuthPassword] = useState("");
+  const [authMode, setAuthMode] = useState<"in" | "up">("in");
+  const [authMsg, setAuthMsg] = useState("");
+
+  // --- seek ----------------------------------------------------------------
   const [query, setQuery] = useState("");
   const [jumpedId, setJumpedId] = useState<string | null>(null);
   const folderRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
+  // --- insight entries -------------------------------------------------------
   const [entries, setEntries] = useState<InsightEntry[]>([]);
   const [heading, setHeading] = useState("");
   const [body, setBody] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
 
+  // --- add folder (signed-in owners) ----------------------------------------
+  const [newDrawer, setNewDrawer] = useState<DrawerCode>("A");
+  const [newCallout, setNewCallout] = useState("");
+  const [newSummary, setNewSummary] = useState("");
+  const [folderMsg, setFolderMsg] = useState("");
+
+  const folders = user && liveFolders ? liveFolders : DEMO_FOLDERS;
+
+  // Load (or seed) the owner's cabinet whenever a session appears.
+  const loadingFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (!supabase) return;
+    let cancelled = false;
+
+    async function load(u: User) {
+      if (loadingFor.current === u.id) return;
+      loadingFor.current = u.id;
+      setLiveStatus("Loading your cabinet…");
+      try {
+        const data = await loadOrSeedCabinet(supabase!, u.id);
+        if (cancelled) return;
+        setCabinetId(data.cabinetId);
+        setLiveFolders(data.folders);
+        setEntries(data.insights);
+        setLiveStatus("");
+      } catch (e) {
+        if (cancelled) return;
+        loadingFor.current = null;
+        setLiveStatus(
+          `Could not load your cabinet: ${e instanceof Error ? e.message : "unknown error"}`,
+        );
+      }
+    }
+
+    supabase.auth.getSession().then(({ data }) => {
+      const u = data.session?.user ?? null;
+      setUser(u);
+      if (u) void load(u);
+    });
+    const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
+      const u = session?.user ?? null;
+      setUser(u);
+      if (u) {
+        void load(u);
+      } else {
+        loadingFor.current = null;
+        setCabinetId(null);
+        setLiveFolders(null);
+        setEntries([]);
+      }
+    });
+    return () => {
+      cancelled = true;
+      sub.subscription.unsubscribe();
+    };
+  }, [supabase]);
+
+  async function handleAuth() {
+    if (!supabase) return;
+    setAuthMsg("");
+    try {
+      if (authMode === "in") {
+        const { error } = await supabase.auth.signInWithPassword({
+          email: authEmail.trim(),
+          password: authPassword,
+        });
+        if (error) throw error;
+        setAuthPassword("");
+      } else {
+        const { data, error } = await supabase.auth.signUp({
+          email: authEmail.trim(),
+          password: authPassword,
+        });
+        if (error) throw error;
+        setAuthPassword("");
+        if (!data.session) {
+          setAuthMsg(
+            "Account created — check your email for the confirmation link, then come back and sign in. (The link may land on a page that doesn't load; the confirmation still counts.)",
+          );
+          setAuthMode("in");
+        }
+      }
+    } catch (e) {
+      setAuthMsg(e instanceof Error ? e.message : "Something went wrong.");
+    }
+  }
+
+  async function handleSignOut() {
+    if (!supabase) return;
+    await supabase.auth.signOut();
+  }
+
+  // --- seek behaviour (v6 merge: exact call-out jumps, otherwise find) ------
   const q = query.trim().toLowerCase();
   const matches = useMemo(() => {
-    if (!q) return DEMO_FOLDERS;
-    return DEMO_FOLDERS.filter(
+    if (!q) return folders;
+    return folders.filter(
       (f) =>
         f.callout.toLowerCase().includes(q) ||
         f.summary.toLowerCase().includes(q),
     );
-  }, [q]);
+  }, [q, folders]);
 
   function seek() {
-    // A call-out typed in full is a jump: scroll to the folder, flash it,
-    // and clear the filter (prototype v6 seek-merge behaviour).
-    const target = DEMO_FOLDERS.find(
-      (f) => f.callout.toLowerCase() === q,
-    );
+    const target = folders.find((f) => f.callout.toLowerCase() === q);
     if (target) {
       setQuery("");
       setJumpedId(target.id);
@@ -53,13 +160,33 @@ export default function Cabinet() {
     }
   }
 
-  function saveEntry() {
+  // --- insight save: DB when signed in, local when not -----------------------
+  async function saveEntry() {
     if (!body.trim() && !heading.trim()) return;
+    if (user && supabase && cabinetId) {
+      try {
+        if (editingId) {
+          await updateInsight(supabase, editingId, heading, body);
+          setEntries((prev) =>
+            prev.map((e) => (e.id === editingId ? { ...e, heading, body } : e)),
+          );
+          setEditingId(null);
+        } else {
+          const created = await addInsight(supabase, cabinetId, heading, body);
+          setEntries((prev) => [...prev, created]);
+        }
+        setHeading("");
+        setBody("");
+      } catch (e) {
+        setLiveStatus(
+          `Could not save that entry: ${e instanceof Error ? e.message : "unknown error"}`,
+        );
+      }
+      return;
+    }
     if (editingId) {
       setEntries((prev) =>
-        prev.map((e) =>
-          e.id === editingId ? { ...e, heading, body } : e,
-        ),
+        prev.map((e) => (e.id === editingId ? { ...e, heading, body } : e)),
       );
       setEditingId(null);
     } else {
@@ -72,8 +199,102 @@ export default function Cabinet() {
     setBody("");
   }
 
+  async function saveFolder() {
+    if (!supabase || !cabinetId || !newCallout.trim()) return;
+    setFolderMsg("");
+    try {
+      const created = await addFolder(
+        supabase,
+        cabinetId,
+        newDrawer,
+        newCallout.trim(),
+        newSummary.trim(),
+      );
+      setLiveFolders((prev) => (prev ? [...prev, created] : [created]));
+      setNewCallout("");
+      setNewSummary("");
+      setFolderMsg("Filed.");
+    } catch (e) {
+      setFolderMsg(e instanceof Error ? e.message : "Could not file that folder.");
+    }
+  }
+
   return (
     <div className="mx-auto w-full max-w-3xl px-4 pb-16">
+      {/* Owner sign-in — live mode only. Signed out, the cabinet below is
+          the founder template running on demo data. */}
+      {isSupabaseConfigured && (
+        <div className="mb-6 rounded-xl border border-zinc-800 bg-zinc-900 p-4">
+          {user ? (
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <p className="text-sm text-zinc-300">
+                Signed in as <span className="text-amber-200">{user.email}</span>
+                {liveFolders ? (
+                  <span className="text-zinc-400"> — this is your live cabinet. Changes save.</span>
+                ) : (
+                  <span className="text-zinc-400"> — loading…</span>
+                )}
+              </p>
+              <button
+                onClick={handleSignOut}
+                className="rounded-lg border border-zinc-700 px-3 py-1.5 text-sm text-zinc-200 hover:border-amber-300/60"
+              >
+                Sign out
+              </button>
+            </div>
+          ) : (
+            <div>
+              <p className="text-sm font-medium text-zinc-200">
+                {authMode === "in" ? "Sign in to your cabinet" : "Create your cabinet account"}
+              </p>
+              <div className="mt-2 grid gap-2 sm:grid-cols-[1fr_1fr_auto]">
+                <input
+                  value={authEmail}
+                  onChange={(e) => setAuthEmail(e.target.value)}
+                  type="email"
+                  placeholder="Email"
+                  autoComplete="email"
+                  className="rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-amber-300/60 focus:outline-none"
+                />
+                <input
+                  value={authPassword}
+                  onChange={(e) => setAuthPassword(e.target.value)}
+                  type="password"
+                  placeholder="Password"
+                  autoComplete={authMode === "in" ? "current-password" : "new-password"}
+                  onKeyDown={(e) => e.key === "Enter" && handleAuth()}
+                  className="rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-amber-300/60 focus:outline-none"
+                />
+                <button
+                  onClick={handleAuth}
+                  className="rounded-lg bg-amber-400 px-4 py-2 text-sm font-semibold text-zinc-950 hover:bg-amber-300"
+                >
+                  {authMode === "in" ? "Sign in" : "Create account"}
+                </button>
+              </div>
+              <div className="mt-2 flex items-center justify-between text-xs">
+                <button
+                  onClick={() => {
+                    setAuthMode(authMode === "in" ? "up" : "in");
+                    setAuthMsg("");
+                  }}
+                  className="text-amber-200/80 underline-offset-2 hover:underline"
+                >
+                  {authMode === "in"
+                    ? "New here? Create an account"
+                    : "Already have an account? Sign in"}
+                </button>
+                {liveStatus && <span className="text-zinc-400">{liveStatus}</span>}
+              </div>
+              {authMsg && <p className="mt-2 text-xs text-amber-100/90">{authMsg}</p>}
+            </div>
+          )}
+          {user && liveStatus && (
+            <p className="mt-2 text-xs text-amber-100/90">{liveStatus}</p>
+          )}
+        </div>
+      )}
+
       {/* Seek: one box — call-out jump + live find (v6 merge) */}
       <div className="sticky top-3 z-10 rounded-xl border border-amber-200/20 bg-zinc-900/95 p-3 shadow-lg backdrop-blur">
         <div className="flex gap-2">
@@ -100,7 +321,7 @@ export default function Cabinet() {
 
       {/* The four drawers */}
       {DRAWERS.map((drawer) => {
-        const folders = matches.filter((f) => f.drawer === drawer.code);
+        const drawerFolders = matches.filter((f) => f.drawer === drawer.code);
         return (
           <section key={drawer.code} className="mt-8">
             <div className="flex items-center gap-3">
@@ -109,11 +330,11 @@ export default function Cabinet() {
               </span>
               <h2 className="font-serif text-xl text-zinc-100">{drawer.name}</h2>
               <span className="text-xs text-zinc-500">
-                {folders.length} folder{folders.length === 1 ? "" : "s"}
+                {drawerFolders.length} folder{drawerFolders.length === 1 ? "" : "s"}
               </span>
             </div>
             <div className="mt-3 grid gap-3">
-              {folders.map((folder) => (
+              {drawerFolders.map((folder) => (
                 <FolderCard
                   key={folder.id}
                   folder={folder}
@@ -123,7 +344,7 @@ export default function Cabinet() {
                   }}
                 />
               ))}
-              {folders.length === 0 && (
+              {drawerFolders.length === 0 && (
                 <p className="rounded-lg border border-dashed border-zinc-800 px-4 py-3 text-sm text-zinc-500">
                   Nothing in this drawer matches.
                 </p>
@@ -132,6 +353,50 @@ export default function Cabinet() {
           </section>
         );
       })}
+
+      {/* Add a folder — signed-in owners file into their own cabinet */}
+      {user && cabinetId && (
+        <section className="mt-10 rounded-xl border border-zinc-800 bg-zinc-900 p-4">
+          <h2 className="font-serif text-lg text-zinc-100">File a new folder</h2>
+          <div className="mt-3 grid gap-2">
+            <div className="flex gap-2">
+              <select
+                value={newDrawer}
+                onChange={(e) => setNewDrawer(e.target.value as DrawerCode)}
+                className="rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 focus:border-amber-300/60 focus:outline-none"
+              >
+                {DRAWERS.map((d) => (
+                  <option key={d.code} value={d.code}>
+                    {d.code} — {d.name}
+                  </option>
+                ))}
+              </select>
+              <input
+                value={newCallout}
+                onChange={(e) => setNewCallout(e.target.value)}
+                placeholder="Call-out (e.g. G, Guardian Help)"
+                className="w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-amber-300/60 focus:outline-none"
+              />
+            </div>
+            <textarea
+              value={newSummary}
+              onChange={(e) => setNewSummary(e.target.value)}
+              placeholder="What lives in this folder?"
+              rows={2}
+              className="rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-amber-300/60 focus:outline-none"
+            />
+            <div className="flex items-center gap-3">
+              <button
+                onClick={saveFolder}
+                className="rounded-lg bg-amber-400 px-4 py-2 text-sm font-semibold text-zinc-950 hover:bg-amber-300"
+              >
+                File it
+              </button>
+              {folderMsg && <span className="text-xs text-zinc-400">{folderMsg}</span>}
+            </div>
+          </div>
+        </section>
+      )}
 
       {/* The locked drawer — Personal Insight. Owner-only, no exceptions:
           no assistant key and no guest share ever sees this block's data. */}
@@ -182,7 +447,9 @@ export default function Cabinet() {
           ))}
           {entries.length === 0 && (
             <p className="text-sm text-zinc-500">
-              Empty — for now. What you write here stays here.
+              {user
+                ? "Empty — for now. What you write here stays here, saved in your locked drawer."
+                : "Empty — for now. What you write here stays here."}
             </p>
           )}
         </div>
