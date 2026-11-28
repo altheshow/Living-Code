@@ -144,6 +144,108 @@ export async function addInsight(
   };
 }
 
+// --- Assistant keys ---------------------------------------------------------
+// The raw key is generated here, in the owner's browser, shown ONCE, and
+// never stored anywhere — only its SHA-256 hash and a short display
+// prefix go to the database. The assistant door (app/api/assistant)
+// hashes whatever key it is handed and matches on the hash.
+
+export type KeyLevel = "none" | "read" | "read_file";
+
+export interface AssistantKey {
+  id: string;
+  name: string;
+  keyPrefix: string;
+  level: KeyLevel;
+  lastUsedAt: string | null;
+  revokedAt: string | null;
+  createdAt: string;
+}
+
+export async function listKeys(
+  sb: SupabaseClient,
+  cabinetId: string,
+): Promise<AssistantKey[]> {
+  const { data, error } = await sb
+    .from("assistant_keys")
+    .select("*")
+    .eq("cabinet_id", cabinetId)
+    .order("created_at");
+  if (error) throw error;
+  return (data ?? []).map((r) => ({
+    id: r.id as string,
+    name: r.name as string,
+    keyPrefix: r.key_prefix as string,
+    level: r.level as KeyLevel,
+    lastUsedAt: (r.last_used_at as string | null) ?? null,
+    revokedAt: (r.revoked_at as string | null) ?? null,
+    createdAt: r.created_at as string,
+  }));
+}
+
+async function sha256Hex(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(text),
+  );
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+// Mint a key. Returns the raw key exactly once — the caller shows it to
+// the owner and then lets it go.
+export async function mintKey(
+  sb: SupabaseClient,
+  cabinetId: string,
+  name: string,
+  level: KeyLevel,
+): Promise<{ rawKey: string; key: AssistantKey }> {
+  const bytes = new Uint8Array(24);
+  crypto.getRandomValues(bytes);
+  const token = Array.from(bytes)
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+  const rawKey = `lc_${token}`;
+  const keyPrefix = `lc_${token.slice(0, 4)}`;
+  const keyHash = await sha256Hex(rawKey);
+
+  const { data, error } = await sb
+    .from("assistant_keys")
+    .insert({
+      cabinet_id: cabinetId,
+      name,
+      key_prefix: keyPrefix,
+      key_hash: keyHash,
+      level,
+    })
+    .select()
+    .single();
+  if (error) throw error;
+  return {
+    rawKey,
+    key: {
+      id: data.id as string,
+      name: data.name as string,
+      keyPrefix: data.key_prefix as string,
+      level: data.level as KeyLevel,
+      lastUsedAt: null,
+      revokedAt: null,
+      createdAt: data.created_at as string,
+    },
+  };
+}
+
+// Revoking stamps revoked_at; the door checks it on every call, so the
+// key dies on the very next knock.
+export async function revokeKey(sb: SupabaseClient, id: string): Promise<void> {
+  const { error } = await sb
+    .from("assistant_keys")
+    .update({ revoked_at: new Date().toISOString() })
+    .eq("id", id);
+  if (error) throw error;
+}
+
 // Editing an entry changes heading/body only — written_on is the WRITTEN
 // stamp and is deliberately never part of an update.
 export async function updateInsight(

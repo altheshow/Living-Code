@@ -7,9 +7,14 @@ import { createClient, isSupabaseConfigured } from "@/lib/supabase";
 import {
   addFolder,
   addInsight,
+  listKeys,
   loadOrSeedCabinet,
+  mintKey,
+  revokeKey,
   updateInsight,
+  type AssistantKey,
   type InsightEntry,
+  type KeyLevel,
 } from "@/lib/data";
 
 function today(): string {
@@ -47,6 +52,13 @@ export default function Cabinet() {
   const [newCallout, setNewCallout] = useState("");
   const [newSummary, setNewSummary] = useState("");
   const [folderMsg, setFolderMsg] = useState("");
+
+  // --- assistant keys (signed-in owners) -------------------------------------
+  const [keys, setKeys] = useState<AssistantKey[]>([]);
+  const [keyName, setKeyName] = useState("");
+  const [keyLevel, setKeyLevel] = useState<KeyLevel>("read_file");
+  const [freshKey, setFreshKey] = useState<string | null>(null);
+  const [keysMsg, setKeysMsg] = useState("");
 
   const folders = user && liveFolders ? liveFolders : DEMO_FOLDERS;
 
@@ -132,6 +144,54 @@ export default function Cabinet() {
   async function handleSignOut() {
     if (!supabase) return;
     await supabase.auth.signOut();
+  }
+
+  // Load the owner's keys once the cabinet is known.
+  useEffect(() => {
+    if (!supabase || !cabinetId) return;
+    let cancelled = false;
+    listKeys(supabase, cabinetId)
+      .then((rows) => {
+        if (!cancelled) setKeys(rows);
+      })
+      .catch(() => {
+        if (!cancelled) setKeysMsg("Could not load your keys.");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [supabase, cabinetId]);
+
+  async function handleMint() {
+    if (!supabase || !cabinetId || !keyName.trim()) return;
+    setKeysMsg("");
+    try {
+      const { rawKey, key } = await mintKey(
+        supabase,
+        cabinetId,
+        keyName.trim(),
+        keyLevel,
+      );
+      setKeys((prev) => [...prev, key]);
+      setFreshKey(rawKey);
+      setKeyName("");
+    } catch (e) {
+      setKeysMsg(e instanceof Error ? e.message : "Could not mint that key.");
+    }
+  }
+
+  async function handleRevoke(id: string) {
+    if (!supabase) return;
+    try {
+      await revokeKey(supabase, id);
+      setKeys((prev) =>
+        prev.map((k) =>
+          k.id === id ? { ...k, revokedAt: new Date().toISOString() } : k,
+        ),
+      );
+    } catch (e) {
+      setKeysMsg(e instanceof Error ? e.message : "Could not revoke that key.");
+    }
   }
 
   // --- seek behaviour (v6 merge: exact call-out jumps, otherwise find) ------
@@ -395,6 +455,100 @@ export default function Cabinet() {
               {folderMsg && <span className="text-xs text-zinc-400">{folderMsg}</span>}
             </div>
           </div>
+        </section>
+      )}
+
+      {/* Assistant keys — the owner mints named keys; the raw key shows
+          ONCE here and is never stored. No key opens the locked drawer. */}
+      {user && cabinetId && (
+        <section className="mt-6 rounded-xl border border-zinc-800 bg-zinc-900 p-4">
+          <h2 className="font-serif text-lg text-zinc-100">Assistant keys</h2>
+          <p className="mt-1 text-sm text-zinc-400">
+            Give your assistant a named key to read this cabinet — or to file
+            into it. A key can be revoked any time, and it stops working on
+            the very next knock. No key ever opens the locked drawer below.
+          </p>
+
+          <div className="mt-3 grid gap-2">
+            {keys.map((k) => (
+              <div
+                key={k.id}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2"
+              >
+                <div className="text-sm">
+                  <span className="text-zinc-100">{k.name}</span>{" "}
+                  <span className="text-zinc-500">
+                    · {k.keyPrefix}… ·{" "}
+                    {k.level === "read_file"
+                      ? "Read + File"
+                      : k.level === "read"
+                        ? "Read-only"
+                        : "No access"}
+                  </span>
+                  <span className="block text-xs text-zinc-500">
+                    {k.revokedAt
+                      ? `Revoked ${k.revokedAt.slice(0, 10)}`
+                      : k.lastUsedAt
+                        ? `Last used ${k.lastUsedAt.slice(0, 10)}`
+                        : "Never used"}
+                  </span>
+                </div>
+                {!k.revokedAt && (
+                  <button
+                    onClick={() => handleRevoke(k.id)}
+                    className="rounded border border-zinc-700 px-2 py-1 text-xs text-zinc-300 hover:border-red-400/60 hover:text-red-300"
+                  >
+                    Revoke
+                  </button>
+                )}
+              </div>
+            ))}
+            {keys.length === 0 && (
+              <p className="text-sm text-zinc-500">No keys yet.</p>
+            )}
+          </div>
+
+          {freshKey && (
+            <div className="mt-3 rounded-lg border border-amber-300/50 bg-amber-300/10 p-3">
+              <p className="text-sm font-medium text-amber-100">
+                Copy this key now — it will never be shown again.
+              </p>
+              <p className="mt-2 select-all break-all rounded bg-zinc-950 px-3 py-2 font-mono text-xs text-amber-200">
+                {freshKey}
+              </p>
+              <button
+                onClick={() => setFreshKey(null)}
+                className="mt-2 rounded-lg bg-amber-400 px-3 py-1.5 text-sm font-semibold text-zinc-950 hover:bg-amber-300"
+              >
+                I&apos;ve saved it
+              </button>
+            </div>
+          )}
+
+          <div className="mt-3 flex flex-wrap gap-2">
+            <input
+              value={keyName}
+              onChange={(e) => setKeyName(e.target.value)}
+              placeholder="Key name (e.g. Bros tools)"
+              className="min-w-44 flex-1 rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-amber-300/60 focus:outline-none"
+            />
+            <select
+              value={keyLevel}
+              onChange={(e) => setKeyLevel(e.target.value as KeyLevel)}
+              className="rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 focus:border-amber-300/60 focus:outline-none"
+            >
+              <option value="read">Read-only</option>
+              <option value="read_file">Read + File</option>
+              <option value="none">No access</option>
+            </select>
+            <button
+              onClick={handleMint}
+              className="rounded-lg bg-amber-400 px-4 py-2 text-sm font-semibold text-zinc-950 hover:bg-amber-300"
+            >
+              Mint key
+            </button>
+          </div>
+          {keysMsg && <p className="mt-2 text-xs text-amber-100/90">{keysMsg}</p>}
         </section>
       )}
 
