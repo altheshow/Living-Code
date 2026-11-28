@@ -157,6 +157,20 @@ export async function deleteFolder(
   return (data ?? []).length > 0;
 }
 
+// Give an existing folder its file page (the card's "Add file" button).
+// Owner-only, like every write here; the page lands whole, in one update.
+export async function updateFolderBody(
+  sb: SupabaseClient,
+  folderId: string,
+  body: string,
+): Promise<void> {
+  const { error } = await sb
+    .from("folders")
+    .update({ body })
+    .eq("id", folderId);
+  if (error) throw error;
+}
+
 export async function addFolder(
   sb: SupabaseClient,
   cabinetId: string,

@@ -13,6 +13,7 @@ import {
   loadOrSeedCabinet,
   mintKey,
   revokeKey,
+  updateFolderBody,
   updateInsight,
   type AssistantKey,
   type InsightEntry,
@@ -111,6 +112,25 @@ export default function Cabinet() {
       setLiveFolders((prev) => (prev ? prev.filter((f) => f.id !== id) : prev));
     } catch {
       // leave the folder standing — a failed removal must not fake one
+    }
+  }
+
+  // Add a file page to a folder that doesn't have one yet (Al's ask,
+  // 2026-11-28): the write lands first, then the card gains its line,
+  // its Open button, and its pages.
+  async function addFileToFolder(id: string, body: string) {
+    if (!supabase || !liveFolders) return;
+    try {
+      await updateFolderBody(supabase, id, body);
+      setLiveFolders((prev) =>
+        prev
+          ? prev.map((f) =>
+              f.id === id ? { ...f, body, bodyLen: body.length } : f,
+            )
+          : prev,
+      );
+    } catch {
+      // leave the folder as it was — a failed filing must not fake one
     }
   }
 
@@ -662,6 +682,7 @@ export default function Cabinet() {
                   jumped={jumpedId === folder.id}
                   onOpen={ensureFolderBody}
                   onRemove={liveFolders ? removeFolder : undefined}
+                  onAddFile={liveFolders ? addFileToFolder : undefined}
                   refCb={(el) => {
                     folderRefs.current[folder.id] = el;
                   }}
@@ -917,15 +938,19 @@ function FolderCard({
   refCb,
   onOpen,
   onRemove,
+  onAddFile,
 }: {
   folder: Folder;
   jumped: boolean;
   refCb: (el: HTMLDivElement | null) => void;
   onOpen?: (id: string) => void;
   onRemove?: (id: string) => void;
+  onAddFile?: (id: string, body: string) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const [draft, setDraft] = useState("");
   // The list knows the page's length before it holds the page itself.
   const pageLen = folder.body?.length ?? folder.bodyLen ?? 0;
   const hasPage = pageLen > 0;
@@ -973,7 +998,7 @@ function FolderCard({
           </p>
         </div>
       )}
-      {(hasPage || onRemove) && (
+      {(hasPage || onRemove || (onAddFile && !hasPage)) && (
         <div className="mt-2 flex flex-wrap items-center gap-2">
           {hasPage && (
             <button
@@ -1011,6 +1036,47 @@ function FolderCard({
               </button>
             </>
           )}
+          {onAddFile && !hasPage && !adding && (
+            <button
+              onClick={() => setAdding(true)}
+              className="rounded-lg border border-zinc-700 px-3 py-1.5 text-sm text-zinc-200 hover:border-amber-300/60"
+            >
+              Add file
+            </button>
+          )}
+        </div>
+      )}
+      {adding && (
+        <div className="mt-3">
+          <textarea
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            rows={8}
+            placeholder="Type or paste the page for this folder…"
+            className="w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm leading-relaxed text-zinc-100 focus:border-amber-300/60 focus:outline-none"
+          />
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <button
+              onClick={() => {
+                if (draft.trim().length === 0) return;
+                onAddFile?.(folder.id, draft);
+                setAdding(false);
+                setDraft("");
+              }}
+              className="rounded-lg border border-zinc-700 px-3 py-1.5 text-sm text-zinc-200 hover:border-amber-300/60"
+            >
+              File it
+            </button>
+            <button
+              onClick={() => {
+                setAdding(false);
+                setDraft("");
+              }}
+              className="rounded-lg border border-zinc-700 px-3 py-1.5 text-sm text-zinc-200 hover:border-amber-300/60"
+            >
+              Cancel
+            </button>
+          </div>
         </div>
       )}
       {hasPage && open && folder.body && (
