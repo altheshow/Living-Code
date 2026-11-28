@@ -19,6 +19,7 @@ interface FolderRow {
   drawer: DrawerCode;
   callout: string;
   summary: string;
+  body?: string | null;
   filed_by: Folder["filedBy"];
   filed_by_label: string;
   created_at: string;
@@ -30,6 +31,7 @@ function rowToFolder(r: FolderRow): Folder {
     drawer: r.drawer,
     callout: r.callout,
     summary: r.summary,
+    body: r.body || undefined,
     filedBy: r.filed_by,
     filedByLabel: r.filed_by_label || undefined,
     filedOn: r.created_at ? r.created_at.slice(0, 10) : undefined,
@@ -75,6 +77,7 @@ export async function loadOrSeedCabinet(
       drawer: f.drawer,
       callout: f.callout,
       summary: f.summary,
+      body: f.body ?? "",
       filed_by: "owner",
       filed_by_label: "",
       position: i,
@@ -122,6 +125,7 @@ export async function addFolder(
   drawer: DrawerCode,
   callout: string,
   summary: string,
+  body = "",
 ): Promise<Folder> {
   const { data, error } = await sb
     .from("folders")
@@ -130,6 +134,7 @@ export async function addFolder(
       drawer,
       callout,
       summary,
+      body,
       filed_by: "owner",
       filed_by_label: "",
     })

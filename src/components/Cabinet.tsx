@@ -59,6 +59,7 @@ export default function Cabinet() {
   const [newDrawer, setNewDrawer] = useState<DrawerCode>("A");
   const [newCallout, setNewCallout] = useState("");
   const [newSummary, setNewSummary] = useState("");
+  const [newBody, setNewBody] = useState("");
   const [folderMsg, setFolderMsg] = useState("");
 
   // --- money block: the $1.99 unlock -----------------------------------------
@@ -406,10 +407,12 @@ export default function Cabinet() {
         newDrawer,
         newCallout.trim(),
         newSummary.trim(),
+        newBody,
       );
       setLiveFolders((prev) => (prev ? [...prev, created] : [created]));
       setNewCallout("");
       setNewSummary("");
+      setNewBody("");
       setFolderMsg("Filed.");
     } catch (e) {
       setFolderMsg(e instanceof Error ? e.message : "Could not file that folder.");
@@ -665,6 +668,13 @@ export default function Cabinet() {
               rows={2}
               className="rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-amber-300/60 focus:outline-none"
             />
+            <textarea
+              value={newBody}
+              onChange={(e) => setNewBody(e.target.value)}
+              placeholder="File page (optional) — the full text inside this folder, opened with one tap"
+              rows={4}
+              className="rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-amber-300/60 focus:outline-none"
+            />
             <div className="flex items-center gap-3">
               <button
                 onClick={saveFolder}
@@ -870,6 +880,8 @@ function FolderCard({
   jumped: boolean;
   refCb: (el: HTMLDivElement | null) => void;
 }) {
+  const [open, setOpen] = useState(false);
+  const hasPage = !!folder.body && folder.body.trim().length > 0;
   return (
     <div
       ref={refCb}
@@ -881,14 +893,36 @@ function FolderCard({
     >
       <div className="flex items-baseline justify-between gap-3">
         <h3 className="font-serif text-base text-amber-100">{folder.callout}</h3>
-        {folder.filedBy !== "owner" && (
-          <span className="shrink-0 rounded-full border border-zinc-700 px-2 py-0.5 text-[11px] text-zinc-400">
-            Filed by {folder.filedByLabel ?? folder.filedBy}
-            {folder.filedOn ? ` · ${folder.filedOn}` : ""}
-          </span>
-        )}
+        <span className="flex shrink-0 items-center gap-2">
+          {hasPage && (
+            <span className="rounded-full border border-amber-200/40 px-2 py-0.5 text-[11px] text-amber-200/90">
+              File page inside
+            </span>
+          )}
+          {folder.filedBy !== "owner" && (
+            <span className="rounded-full border border-zinc-700 px-2 py-0.5 text-[11px] text-zinc-400">
+              Filed by {folder.filedByLabel ?? folder.filedBy}
+              {folder.filedOn ? ` · ${folder.filedOn}` : ""}
+            </span>
+          )}
+        </span>
       </div>
       <p className="mt-1 text-sm text-zinc-400">{folder.summary}</p>
+      {hasPage && (
+        <button
+          onClick={() => setOpen((v) => !v)}
+          className="mt-2 rounded-lg border border-zinc-700 px-3 py-1.5 text-sm text-zinc-200 hover:border-amber-300/60"
+        >
+          {open ? "Close the file" : "Open the file →"}
+        </button>
+      )}
+      {hasPage && open && (
+        <div className="mt-3 rounded-lg border border-zinc-800 bg-zinc-950 p-4">
+          <p className="whitespace-pre-wrap text-sm leading-relaxed text-zinc-200">
+            {folder.body}
+          </p>
+        </div>
+      )}
     </div>
   );
 }

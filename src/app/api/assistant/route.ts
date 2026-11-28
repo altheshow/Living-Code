@@ -20,6 +20,7 @@ interface DoorBody {
   drawer?: string;
   callout?: string;
   summary?: string;
+  body?: string;
 }
 
 function json(body: unknown, status = 200) {
@@ -70,7 +71,7 @@ export async function POST(request: Request) {
   if (action === "read") {
     const { data: folders, error } = await sb
       .from("folders")
-      .select("id, drawer, callout, summary, filed_by, filed_by_label, created_at")
+      .select("id, drawer, callout, summary, body, filed_by, filed_by_label, created_at")
       .eq("cabinet_id", keyRow.cabinet_id)
       .order("position")
       .order("created_at");
@@ -89,6 +90,7 @@ export async function POST(request: Request) {
         drawer: f.drawer,
         callout: f.callout,
         summary: f.summary,
+        body: f.body || undefined,
         filedBy: f.filed_by,
         filedByLabel: f.filed_by_label || undefined,
         filedOn: f.created_at ? String(f.created_at).slice(0, 10) : undefined,
@@ -115,6 +117,7 @@ export async function POST(request: Request) {
         drawer,
         callout,
         summary: (body.summary ?? "").trim(),
+        body: body.body ?? "",
         filed_by: "assistant",
         filed_by_label: keyRow.name,
       })

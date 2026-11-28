@@ -9,6 +9,7 @@ export interface Folder {
   drawer: DrawerCode;
   callout: string;
   summary: string;
+  body?: string; // the file page: a folder can hold a whole document inside
   filedBy: "owner" | "assistant" | "guest";
   filedByLabel?: string;
   filedOn?: string;
@@ -22,7 +23,7 @@ export const DRAWERS: { code: DrawerCode; name: string }[] = [
 ];
 
 export const DEMO_FOLDERS: Folder[] = [
-  { id: "a-plan", drawer: "A", callout: "A, The Plan", summary: "The whole idea on one page — what this is, who it is for, and why it wins.", filedBy: "owner" },
+  { id: "a-plan", drawer: "A", callout: "A, The Plan", summary: "The whole idea on one page — what this is, who it is for, and why it wins.", body: "This folder has a page inside it — every folder can.\n\nThe summary on the front is the one-line version, the label on the drawer. This page is the file itself: the full text, kept whole, opened with one tap and found by the same call-out.\n\nFile the short version on the front so the cabinet stays scannable. File the long version here, where it belongs — no truncation, no splitting a document across folders.", filedBy: "owner" },
   { id: "a-points", drawer: "A", callout: "A, Points Pass", summary: "How points are earned and what they are worth. One point, one cent — no games with the math.", filedBy: "owner" },
   { id: "a-indie", drawer: "A", callout: "A, Indie Music", summary: "Free listening for members; artists get tailored reward packages, never a free-ad-space IOU.", filedBy: "owner" },
   { id: "u-baseline", drawer: "U", callout: "U, Baseline Panel", summary: "The world measured before we touch it — offline, online, social, and AI use across North America.", filedBy: "owner" },
