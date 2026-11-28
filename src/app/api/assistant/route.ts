@@ -35,8 +35,14 @@ export async function POST(request: Request) {
     return json({ error: "Request body must be JSON." }, 400);
   }
 
+  const bearer = (request.headers.get("authorization") ?? "").trim();
   const presented =
-    body.key ?? request.headers.get("x-assistant-key") ?? "";
+    body.key ??
+    request.headers.get("x-assistant-key") ??
+    (bearer.toLowerCase().startsWith("bearer ")
+      ? bearer.slice(7).trim()
+      : "") ??
+    "";
   if (!presented) {
     return json({ error: DENIED }, 401);
   }
