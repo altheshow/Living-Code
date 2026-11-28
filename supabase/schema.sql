@@ -23,6 +23,7 @@ create table if not exists public.folders (
   title text not null default '',
   summary text not null default '',
   body text not null default '',       -- the file page: full text a folder can hold (2026-11-28)
+  body_len integer generated always as (length(body)) stored, -- page length, so lists load lite and pages load on open
   filed_by text not null default 'owner' check (filed_by in ('owner', 'assistant', 'guest')),
   filed_by_label text not null default '',  -- key/guest name stamp, e.g. 'Bros tools'
   position int not null default 0,

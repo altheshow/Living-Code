@@ -8,6 +8,7 @@ import {
   addFolder,
   addInsight,
   listKeys,
+  loadFolderBody,
   loadOrSeedCabinet,
   mintKey,
   revokeKey,
@@ -75,6 +76,24 @@ export default function Cabinet() {
   const [keysMsg, setKeysMsg] = useState("");
 
   const folders = user && liveFolders ? liveFolders : DEMO_FOLDERS;
+
+  // Pages load on open (2026-11-28): the list carries lengths only, so
+  // the first open of a file fetches its page and folds it into state.
+  async function ensureFolderBody(id: string) {
+    if (!supabase || !liveFolders) return;
+    const target = liveFolders.find((f) => f.id === id);
+    if (!target || target.body) return;
+    try {
+      const body = await loadFolderBody(supabase, id);
+      setLiveFolders((prev) =>
+        prev
+          ? prev.map((f) => (f.id === id ? { ...f, body: body || undefined } : f))
+          : prev,
+      );
+    } catch {
+      // leave the page unloaded — the card says so and a re-open retries
+    }
+  }
 
   // Load (or seed) the owner's cabinet whenever a session appears.
   const loadingFor = useRef<string | null>(null);
@@ -622,6 +641,7 @@ export default function Cabinet() {
                   key={folder.id}
                   folder={folder}
                   jumped={jumpedId === folder.id}
+                  onOpen={ensureFolderBody}
                   refCb={(el) => {
                     folderRefs.current[folder.id] = el;
                   }}
@@ -875,18 +895,21 @@ function FolderCard({
   folder,
   jumped,
   refCb,
+  onOpen,
 }: {
   folder: Folder;
   jumped: boolean;
   refCb: (el: HTMLDivElement | null) => void;
+  onOpen?: (id: string) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const hasPage = !!folder.body && folder.body.trim().length > 0;
+  // The list knows the page's length before it holds the page itself.
+  const pageLen = folder.body?.length ?? folder.bodyLen ?? 0;
+  const hasPage = pageLen > 0;
   // Al's picture (2026-11-28): the folder stays small on the outside; a
   // dashed line under it shows the page inside, stretched to its size.
   // Scale: a full-width line is a million characters inside (square-root
   // scale, so a short page still shows a nub of line).
-  const pageLen = folder.body?.length ?? 0;
   const pagePct = hasPage
     ? Math.min(100, Math.max(6, (Math.sqrt(pageLen) / Math.sqrt(1_000_000)) * 100))
     : 0;
@@ -929,13 +952,23 @@ function FolderCard({
       )}
       {hasPage && (
         <button
-          onClick={() => setOpen((v) => !v)}
+          onClick={() => {
+            if (!open) onOpen?.(folder.id);
+            setOpen((v) => !v);
+          }}
           className="mt-2 rounded-lg border border-zinc-700 px-3 py-1.5 text-sm text-zinc-200 hover:border-amber-300/60"
         >
           {open ? "Close the file" : "Open the file →"}
         </button>
       )}
-      {hasPage && open && <FilePage body={folder.body!} folderId={folder.id} />}
+      {hasPage && open && folder.body && (
+        <FilePage body={folder.body} folderId={folder.id} />
+      )}
+      {hasPage && open && !folder.body && (
+        <p className="mt-3 rounded-lg border border-zinc-800 bg-zinc-950 p-4 text-sm text-zinc-400">
+          Loading the page…
+        </p>
+      )}
     </div>
   );
 }

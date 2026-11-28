@@ -20,6 +20,7 @@ interface FolderRow {
   callout: string;
   summary: string;
   body?: string | null;
+  body_len?: number | null;
   filed_by: Folder["filedBy"];
   filed_by_label: string;
   created_at: string;
@@ -32,6 +33,7 @@ function rowToFolder(r: FolderRow): Folder {
     callout: r.callout,
     summary: r.summary,
     body: r.body || undefined,
+    bodyLen: r.body_len ?? (r.body ? r.body.length : undefined),
     filedBy: r.filed_by,
     filedByLabel: r.filed_by_label || undefined,
     filedOn: r.created_at ? r.created_at.slice(0, 10) : undefined,
@@ -86,9 +88,14 @@ export async function loadOrSeedCabinet(
     if (sErr) throw sErr;
   }
 
+  // The list loads lengths, not pages (2026-11-28): body stays in the
+  // database until the owner opens that one file, so a cabinet holding
+  // whole books still opens lite. body_len is a generated column.
   const { data: folderRows, error: fErr } = await sb
     .from("folders")
-    .select("*")
+    .select(
+      "id, cabinet_id, drawer, callout, summary, filed_by, filed_by_label, position, created_at, updated_at, body_len",
+    )
     .eq("cabinet_id", cabinet.id)
     .order("position")
     .order("created_at");
@@ -117,6 +124,21 @@ export async function loadOrSeedCabinet(
       writtenOn: r.written_on as string,
     })),
   };
+}
+
+// Fetch one folder's file page, on open only. The cabinet list never
+// carries bodies; this is the single-folder read the reader calls.
+export async function loadFolderBody(
+  sb: SupabaseClient,
+  folderId: string,
+): Promise<string> {
+  const { data, error } = await sb
+    .from("folders")
+    .select("body")
+    .eq("id", folderId)
+    .single();
+  if (error) throw error;
+  return (data?.body as string | null) ?? "";
 }
 
 export async function addFolder(

@@ -10,6 +10,7 @@ export interface Folder {
   callout: string;
   summary: string;
   body?: string; // the file page: a folder can hold a whole document inside
+  bodyLen?: number; // page length without the page itself — the cabinet list loads lengths, pages load on open
   filedBy: "owner" | "assistant" | "guest";
   filedByLabel?: string;
   filedOn?: string;
