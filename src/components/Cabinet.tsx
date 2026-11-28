@@ -968,6 +968,7 @@ function splitPages(body: string): string[] {
 function FilePage({ body }: { body: string }) {
   const pages = useMemo(() => splitPages(body), [body]);
   const [page, setPage] = useState(0);
+  const [dial, setDial] = useState("");
   if (pages.length <= 1) {
     return (
       <div className="mt-3 rounded-lg border border-zinc-800 bg-zinc-950 p-4">
@@ -1015,6 +1016,39 @@ function FilePage({ body }: { body: string }) {
           aria-label="Next page"
         >
           ›
+        </button>
+      </div>
+      <div className="mt-3 flex items-center gap-2 text-sm text-zinc-400">
+        <span>Go to page</span>
+        <input
+          type="number"
+          min={1}
+          max={pages.length}
+          value={dial}
+          onChange={(e) => setDial(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              const n = parseInt(dial, 10);
+              if (!Number.isNaN(n)) {
+                setPage(Math.min(pages.length - 1, Math.max(0, n - 1)));
+                setDial("");
+              }
+            }
+          }}
+          className="w-20 rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-1.5 text-sm text-zinc-100 focus:border-amber-300/60 focus:outline-none"
+        />
+        <span>of {pages.length}</span>
+        <button
+          onClick={() => {
+            const n = parseInt(dial, 10);
+            if (!Number.isNaN(n)) {
+              setPage(Math.min(pages.length - 1, Math.max(0, n - 1)));
+              setDial("");
+            }
+          }}
+          className="rounded-lg border border-zinc-700 px-3 py-1.5 text-sm text-zinc-200 hover:border-amber-300/60"
+        >
+          Go
         </button>
       </div>
     </div>
