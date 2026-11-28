@@ -882,6 +882,14 @@ function FolderCard({
 }) {
   const [open, setOpen] = useState(false);
   const hasPage = !!folder.body && folder.body.trim().length > 0;
+  // Al's picture (2026-11-28): the folder stays small on the outside; a
+  // dashed line under it shows the page inside, stretched to its size.
+  // Scale: a full-width line is a million characters inside (square-root
+  // scale, so a short page still shows a nub of line).
+  const pageLen = folder.body?.length ?? 0;
+  const pagePct = hasPage
+    ? Math.min(100, Math.max(6, (Math.sqrt(pageLen) / Math.sqrt(1_000_000)) * 100))
+    : 0;
   return (
     <div
       ref={refCb}
@@ -908,6 +916,17 @@ function FolderCard({
         </span>
       </div>
       <p className="mt-1 text-sm text-zinc-400">{folder.summary}</p>
+      {hasPage && (
+        <div className="mt-3" aria-hidden>
+          <div
+            className="border-t-2 border-dashed border-amber-200/50"
+            style={{ width: `${pagePct}%` }}
+          />
+          <p className="mt-1 text-[11px] text-zinc-500">
+            {pageLen.toLocaleString("en-CA")} characters inside
+          </p>
+        </div>
+      )}
       {hasPage && (
         <button
           onClick={() => setOpen((v) => !v)}
