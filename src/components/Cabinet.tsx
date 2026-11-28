@@ -1226,6 +1226,7 @@ function FilePage({ body, folderId }: { body: string; folderId: string }) {
 // there in the page, and every other web address in the text becomes a
 // tappable link instead of dead letters.
 const IMAGE_LINE = /^https?:\/\/\S+\.(png|jpe?g|webp|gif|avif)(\?\S*)?$/i;
+const VIDEO_LINE = /^https?:\/\/\S+\.(mp4|webm|mov|m4v)(\?\S*)?$/i;
 const URL_IN_TEXT = /(https?:\/\/[^\s]+)/g;
 
 function linkify(text: string, keyBase: string) {
@@ -1247,16 +1248,18 @@ function linkify(text: string, keyBase: string) {
 }
 
 function PageText({ text }: { text: string }) {
-  const blocks: (string | { img: string })[] = [];
+  const blocks: (string | { img: string } | { video: string })[] = [];
   let buf: string[] = [];
   for (const line of text.split("\n")) {
     const trimmed = line.trim();
-    if (IMAGE_LINE.test(trimmed)) {
+    if (IMAGE_LINE.test(trimmed) || VIDEO_LINE.test(trimmed)) {
       if (buf.length) {
         blocks.push(buf.join("\n"));
         buf = [];
       }
-      blocks.push({ img: trimmed });
+      blocks.push(
+        IMAGE_LINE.test(trimmed) ? { img: trimmed } : { video: trimmed },
+      );
     } else {
       buf.push(line);
     }
@@ -1272,13 +1275,22 @@ function PageText({ text }: { text: string }) {
           >
             {linkify(b, `b${i}`)}
           </p>
-        ) : (
+        ) : "img" in b ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img
             key={i}
             src={b.img}
             alt=""
             loading="lazy"
+            className="my-2 w-full rounded-lg border border-zinc-800"
+          />
+        ) : (
+          <video
+            key={i}
+            src={b.video}
+            controls
+            playsInline
+            preload="metadata"
             className="my-2 w-full rounded-lg border border-zinc-800"
           />
         ),
